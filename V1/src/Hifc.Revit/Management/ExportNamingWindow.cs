@@ -10,22 +10,39 @@ namespace Hifc.Revit.Management
     {
         readonly string stage,kind;
         readonly Func<DateTime> currentTime;
+        readonly ExportDestinationStore destinations;
+        readonly string restoreNotice;
         readonly TextBox project=new TextBox(),building=new TextBox(),directory=new TextBox();
         readonly TextBlock preview=new TextBlock {TextWrapping=TextWrapping.Wrap,FontSize=16},status=new TextBlock {TextWrapping=TextWrapping.Wrap};
         readonly Button confirm=new Button {Content="确认，继续导出",IsDefault=true,Padding=new Thickness(18,8,18,8)};
         internal string ConfirmedPath { get; private set; }
+        internal string SaveWarning { get; private set; }
         internal Func<string,string> BrowseDirectory { get; set; }
         internal ExportNamingWindow(string modelPath,string title,string stage,string kind,DateTime date,string initialDirectory)
             : this(modelPath,title,stage,kind,()=>date,initialDirectory)
         {
         }
         internal ExportNamingWindow(string modelPath,string title,string stage,string kind,Func<DateTime> currentTime,string initialDirectory)
+            : this(modelPath,title,stage,kind,currentTime,initialDirectory,null)
+        {
+        }
+
+        internal ExportNamingWindow(string modelPath,string title,string stage,string kind,Func<DateTime> currentTime,string initialDirectory,
+            ExportDestinationStore destinations)
         {
             this.stage=stage;this.kind=kind;this.currentTime=currentTime??throw new ArgumentNullException(nameof(currentTime));
+            this.destinations=destinations;
             Title="导出 IFC · 名称和位置";Width=800;Height=550;MinWidth=720;MinHeight=530;
             WindowStartupLocation=WindowStartupLocation.CenterOwner;LiquidGlassTheme.Apply(this);NameScope.SetNameScope(this,new NameScope());
             var names=ExportFileNaming.SuggestNames(modelPath,title,kind);
-            project.Text=names.ProjectName;building.Text=names.BuildingName;building.IsReadOnly=kind=="总图";directory.Text=initialDirectory;
+            ExportDestination saved=null;
+            try { saved=destinations?.Load(); }
+            catch(Exception error) when(ExportDestinationStore.IsStorageError(error))
+            {restoreNotice="上次导出设置暂时无法读取，已使用模型默认值。";}
+            project.Text=saved?.ProjectName??names.ProjectName;
+            building.IsReadOnly=kind=="总图";
+            building.Text=building.IsReadOnly?"总图":saved?.BuildingName??names.BuildingName;
+            directory.Text=saved?.DirectoryPath??initialDirectory;
             foreach(var input in new[]{project,building,directory}){input.MinHeight=30;input.Padding=new Thickness(6,4,6,4);input.VerticalContentAlignment=VerticalAlignment.Center;}
             Register("ProjectNameInput",project);Register("BuildingNameInput",building);Register("DirectoryInput",directory);
             Register("FilenamePreview",preview);Register("ConfirmNamesButton",confirm);
@@ -39,7 +56,7 @@ namespace Hifc.Revit.Management
             body.Children.Add(new TextBlock {Text="阶段："+stage+"    模型类型："+kind+"\n这里的名称仅用于 IFC 文件，不修改原 RVT 名称或模型属性。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,14)});
             var sourceName=new TextBlock {Text="原文件名　"+(string.IsNullOrWhiteSpace(modelPath)?title:Path.GetFileName(modelPath)),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
             Register("SourceNameText",sourceName);body.Children.Add(sourceName);
-            if(!string.IsNullOrEmpty(names.SuggestionMessage))
+            if(saved==null&&!string.IsNullOrEmpty(names.SuggestionMessage))
                 body.Children.Add(new TextBlock {Text=names.SuggestionMessage,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)});
             Row(body,"项目名称",project);
             Row(body,kind=="总图"?"总图标识":"具体单体名称",building);
@@ -49,8 +66,22 @@ namespace Hifc.Revit.Management
             body.Children.Add(new TextBlock {Text="确认时使用当天日期，并接续同目录、新旧顺序中的最高版本。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,0)});
             project.TextChanged+=(s,e)=>Refresh();building.TextChanged+=(s,e)=>Refresh();directory.TextChanged+=(s,e)=>Refresh();
             browse.Click+=(s,e)=>{var chosen=BrowseDirectory?.Invoke(directory.Text);if(!string.IsNullOrWhiteSpace(chosen))directory.Text=chosen;};
-            confirm.Click+=(s,e)=>{var path=RefreshPath();if(path!=null){ConfirmedPath=path;DialogResult=true;}};
+            confirm.Click+=(s,e)=>Confirm();
             Refresh();
+        }
+        void Confirm()
+        {
+            var path=RefreshPath();
+            if(path==null)return;
+            try
+            {
+                destinations?.Save(new ExportDestination { ProjectName=project.Text.Trim(), BuildingName=building.Text.Trim(),
+                    DirectoryPath=Path.GetDirectoryName(path) });
+            }
+            catch(Exception error) when(ExportDestinationStore.IsStorageError(error))
+            {SaveWarning="本次按当前设置导出。未能记住名称和保存文件夹，下次打开可能需要重设。\n"+error.Message;}
+            ConfirmedPath=path;
+            DialogResult=true;
         }
         void Register(string name,FrameworkElement value){value.Name=name;RegisterName(name,value);}
         static void Row(Panel parent,string label,UIElement input)
@@ -66,7 +97,7 @@ namespace Hifc.Revit.Management
         void Refresh()=>RefreshPath();
         string RefreshPath()
         {
-            try {var path=NextPath();preview.Text=Path.GetFileName(path);status.Text="确认后将进入导出前核对。";confirm.IsEnabled=true;return path;}
+            try {var path=NextPath();preview.Text=Path.GetFileName(path);status.Text=restoreNotice??"确认后将进入导出前核对。";confirm.IsEnabled=true;return path;}
             catch(Exception e) when(e is IOException||e is UnauthorizedAccessException||e is ArgumentException||e is InvalidOperationException||e is NotSupportedException)
             {preview.Text="请补全名称和保存位置";status.Text=e.Message;confirm.IsEnabled=false;return null;}
         }

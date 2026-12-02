@@ -42,6 +42,7 @@ internal static class Program
         });
         BuildingAreaWorkbookTests.Run();
         BlankReportingWorkbookTests.Run();
+        InformationCollectionTests.Run();
         SiteStatisticsWorkbookTests.Run();
         PlannerTests.Run();
         BoundaryTests.Run();

@@ -41,7 +41,9 @@ public static class BlankReportingWorkbookNativeTests
         var filledPath = Path.Combine(outputDirectory, "native-filled-" + Guid.NewGuid().ToString("N") + ".xlsx");
         ReportingWorkbookTemplate.WriteForModel(filledPath, "单体建筑", blank.BuildingName, levels);
         var value = field.MetricValue.HasValue && Math.Abs(field.MetricValue.Value - 123.45) < .000001 ? "123.46" : "123.45";
-        FillFloor(filledPath, auxiliary.Name, value);
+        Fill(filledPath, "楼层面积", auxiliary.Name, value);
+        Fill(filledPath, "计容面积", "", "0");
+        Fill(filledPath, "不计容面积", "", value);
         var plan = ReportingWorkbookPlanner.Build(ReportingWorkbookReader.Read(filledPath).Tables.Single(), rows, "单体建筑", document.ProjectInformation.UniqueId);
         var change = plan.Changes.Single(c => c.ElementUniqueId == auxiliaryLevelUniqueId && c.Property == "楼层面积");
         Assert(change.CanSelect && change.Value == value, "Filled auxiliary level did not resolve to an importable native field");
@@ -78,7 +80,7 @@ public static class BlankReportingWorkbookNativeTests
     static object Get(object value, string name) => value.GetType().GetProperty(name, Flags).GetValue(value, null);
     static void Set(object value, string name, object item) => value.GetType().GetProperty(name, Flags).SetValue(value, item, null);
     static void Assert(bool result, string message) { if (!result) throw new InvalidOperationException(message); }
-    static void FillFloor(string path, string level, string value)
+    static void Fill(string path, string property, string level, string value)
     {
         XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
@@ -86,7 +88,9 @@ public static class BlankReportingWorkbookNativeTests
             var entry = zip.GetEntry("xl/worksheets/sheet1.xml");
             XDocument sheet;
             using (var stream = entry.Open()) sheet = XDocument.Load(stream);
-            var row = sheet.Descendants(ns + "row").Single(r => r.Elements(ns + "c").Any(c => ((string)c.Attribute("r")).StartsWith("A", StringComparison.Ordinal) && c.Value == level));
+            var row = sheet.Descendants(ns + "row").Single(r =>
+                r.Elements(ns + "c").Any(c => ((string)c.Attribute("r")).StartsWith("A", StringComparison.Ordinal) && c.Value == level) &&
+                r.Elements(ns + "c").Any(c => ((string)c.Attribute("r")).StartsWith("B", StringComparison.Ordinal) && c.Value == property));
             row.Elements(ns + "c").Single(c => ((string)c.Attribute("r")).StartsWith("C", StringComparison.Ordinal)).Descendants(ns + "t").Single().Value = value;
             entry.Delete();
             using (var writer = new StreamWriter(zip.CreateEntry("xl/worksheets/sheet1.xml").Open(), new UTF8Encoding(false))) sheet.Save(writer);

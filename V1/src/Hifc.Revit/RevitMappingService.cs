@@ -243,7 +243,9 @@ namespace Hifc.Revit
                         // Revit 2020's native IFC parameter cache excludes invisible definitions.
                         // Bridges exist only inside the export transaction, which is rolled back.
                         var options = new ExternalDefinitionCreationOptions(item.Name, parameterType)
-                        { GUID = guid, Visible = true, UserModifiable = !item.Temporary, Description = item.Temporary ? "Temporary IFC routing value" : boolean ? "是否属性；未填写按否，建筑基底按确认楼层；可人工勾选" : "Reference mapping source; keep original parameter name" };
+                        { GUID = guid, Visible = true, UserModifiable = !item.Temporary,
+                            HideWhenNoValue = !item.Temporary && !typeSource && Management.StiltInstanceParameters.Sources.Contains(item.Name),
+                            Description = item.Temporary ? "Temporary IFC routing value" : boolean ? "是否属性；未填写按否，建筑基底按确认楼层；可人工勾选" : "Reference mapping source; keep original parameter name" };
                         definition = group.Definitions.Create(options) as ExternalDefinition;
                     }
                     var set = doc.Application.Create.NewCategorySet();
@@ -285,7 +287,8 @@ namespace Hifc.Revit
                     var owner = property.Binding == "类型" ? doc.GetElement(element.GetTypeId()) : element;
                     if (owner == null) throw new InvalidOperationException("类型属性缺少类型载体：" + element.Id);
                     var value = ResolvedExportValue(doc,element,property,floorAreas,out var read,out var allocation);
-                    var sourceValue=value;
+                    var sourceValue = property.PropertySet == ControlLinePolicy.PropertySet && property.Property == "红线类型"
+                        ? ReferencePolicy.ToBridgeValue(read) : value;
                     value=PlatformNativeEncoding.Value(property,value,profileId);
                     var parameter = owner.get_Parameter(ReferencePolicy.BridgeGuid(property));
                     if (parameter == null || parameter.StorageType != StorageType.String || parameter.IsReadOnly)
@@ -327,6 +330,12 @@ namespace Hifc.Revit
             var profileId=Management.PlatformContext.ProfileId(doc);
             if(PlatformRules.IsActive(profileId))
             {
+                if (property.PropertySet == ControlLinePolicy.PropertySet && property.Property == "红线类型" && value?.Trim() == "红线")
+                {
+                    const string nameSource = "规划控制线名称";
+                    var name = ReferencePolicy.ToBridgeValue(ReferencePolicy.Resolve(Reads(doc, element, nameSource), nameSource));
+                    value = ControlLinePolicy.TypeForExport(value, name, element.Name, doc.GetElement(element.GetTypeId())?.Name);
+                }
                 var parent=Properties(doc,element).FirstOrDefault(p=>p.PropertySet==property.PropertySet&&(p.Property=="主功能类别"||p.Property=="公建大类"));
                 var parentValue=parent==null?null:ReferencePolicy.ToBridgeValue(ReferencePolicy.Resolve(Reads(doc,element,parent.SourceParameter),parent.SourceParameter));
                 try { value=CaseExportPolicy.ValueForExport(property,value,profileId,parentValue); }

@@ -57,10 +57,8 @@ namespace Hifc.Revit.Management
         readonly ModelSnapshot snapshot;
         readonly PlanningSettings previous;
         readonly Dictionary<string,string> commonDraft;
-        string ruleProfileId;
+        const string RuleProfileId = PlatformRules.ProfileId;
         readonly DataGrid roles,values,levelGrid;
-        internal readonly ComboBox ProfileSelector=new ComboBox {DisplayMemberPath="Title",SelectedValuePath="Id",MinWidth=300};
-        readonly TextBlock ruleScope=new TextBlock {TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,10)};
         readonly CheckBox manualLevels=new CheckBox {Content="手工指定实际建筑楼层（未勾选时，按已确认建筑区域及适用室内停车场确定）",Margin=new Thickness(0,0,0,12)};
         readonly ComboBox upper=new ComboBox {DisplayMemberPath="Name",SelectedValuePath="UniqueId",MinWidth=190};
         readonly TextBlock error=new TextBlock {TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,8)};
@@ -73,11 +71,10 @@ namespace Hifc.Revit.Management
         {
             this.snapshot=snapshot;previous=settings??new PlanningSettings();
             commonDraft=new Dictionary<string,string>(previous.CommonValues??new Dictionary<string,string>());
-            ruleProfileId=previous.RuleProfileId??"";
             Title="报规计算设置 · "+snapshot.Title;Width=1020;Height=700;MinWidth=780;MinHeight=530;
             WindowStartupLocation=WindowStartupLocation.CenterOwner;LiquidGlassTheme.Apply(this);
             RoleRows=snapshot.Elements.Where(r=>string.IsNullOrWhiteSpace(r.Slot))
-                .Select(r=>new {Row=r,Candidates=CaseWorkflow.GetCandidates(r,snapshot.ModelKind)
+                .Select(r=>new {Row=r,Candidates=CaseWorkflow.GetCandidates(r,snapshot.ModelKind,RuleProfileId)
                     .Where(c=>c.Slot=="建筑区域"||c.Slot=="规划净用地").ToArray()})
                 .Where(x=>x.Candidates.Length==1).Select(x=>new PlanningRoleRow {
                     Model=x.Row,Slot=x.Candidates[0].Slot,
@@ -88,17 +85,12 @@ namespace Hifc.Revit.Management
             LevelRows=snapshot.Elements.Where(r=>r.Entity=="IfcBuildingStorey").OrderBy(r=>r.LevelElevationM)
                 .Select(r=>new PlanningLevelRow{UniqueId=r.UniqueId,Name=r.Name,Elevation=r.LevelElevationM,
                     Included=previous.LevelsConfirmed?(previous.BuildingLevelUniqueIds??new string[0]).Contains(r.UniqueId):
-                        PlanningInputs.DefaultBuildingLevels(snapshot.Elements,ruleProfileId).Contains(r.UniqueId)}).ToArray();
+                        PlanningInputs.DefaultBuildingLevels(snapshot.Elements,RuleProfileId).Contains(r.UniqueId)}).ToArray();
             var root=new Grid {Margin=new Thickness(20),Background=Background};Content=root;
             root.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});root.RowDefinitions.Add(new RowDefinition());
             root.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});root.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});
             var introduction=new StackPanel();
-            var profileLine=new StackPanel {Orientation=Orientation.Horizontal};
-            profileLine.Children.Add(new TextBlock {Text="规则方案：",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,12,0)});
-            var profiles=new List<RuleProfileOption> {new RuleProfileOption {Id="",Title="旧案例参考"},new RuleProfileOption {Id=PlatformRules.ProfileId,Title=RuleInputOptions.PlatformTitle}};
-            if(!string.IsNullOrEmpty(ruleProfileId)&&!PlatformRules.IsActive(ruleProfileId))profiles.Add(new RuleProfileOption {Id=ruleProfileId,Title="原有规则方案（当前未支持）"});
-            ProfileSelector.ItemsSource=profiles;ProfileSelector.SelectedValue=ruleProfileId;profileLine.Children.Add(ProfileSelector);
-            introduction.Children.Add(profileLine);ruleScope.Text=RuleInputOptions.Scope(ruleProfileId);introduction.Children.Add(ruleScope);
+            introduction.Children.Add(new TextBlock {Text=RuleInputOptions.Scope("报规"),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)});
             introduction.Children.Add(new TextBlock {Text="先确认哪些对象用于报规计算，再设置有来源的共用业务值。保存后重新全面检查，点击“4 写入 Revit”才写入模型。\n统一设置只补空值；已有人工值保留。建筑用途名称、消防道路宽度缺失时标红，写入并复检后解除。用途按实际填写，消防道路宽度需手填。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,14)});
             root.Children.Add(introduction);
             var tabs=new TabControl{Background=Background,BorderThickness=new Thickness(0),Padding=new Thickness(6,12,6,6)};
@@ -143,21 +135,11 @@ namespace Hifc.Revit.Management
             var cancel=new Button{Content="取消",MinWidth=90,IsCancel=true,Margin=new Thickness(0,0,10,0)};cancel.Click+=(s,e)=>Close();buttons.Children.Add(cancel);
             var save=new Button{Content="保存设置并全面检查",MinWidth=180};LiquidGlassTheme.Primary(save);buttons.Children.Add(save);
             save.Click+=(s,e)=>{try {Result=BuildSettings();DialogResult=true;}catch(InvalidOperationException ex){error.Text=ex.Message;}};
-            ProfileSelector.SelectionChanged+=(s,e)=>{
-                values.CommitEdit(DataGridEditingUnit.Cell,true);values.CommitEdit(DataGridEditingUnit.Row,true);CaptureValues();
-                ruleProfileId=ProfileSelector.SelectedValue as string??"";ValueRows=CreateValueRows();values.ItemsSource=ValueRows;
-                if(manualLevels.IsChecked!=true) {
-                    var included=PlanningInputs.DefaultBuildingLevels(snapshot.Elements,ruleProfileId);
-                    foreach(var level in LevelRows)level.Included=included.Contains(level.UniqueId);
-                    levelGrid.Items.Refresh();
-                }
-                ruleScope.Text=RuleInputOptions.Scope(ruleProfileId);error.Text="";
-            };
         }
         PlanningValueRow[] CreateValueRows()
         {
-            var rows=PlanningInputs.CommonFields(snapshot.ModelKind,ruleProfileId).Select(p=>new PlanningValueRow {
-                Definition=p,RuleProfileId=ruleProfileId,Value=commonDraft.TryGetValue(ReferenceCatalog.LegacySlot(p.PropertySet)+"|"+p.Property,out var value)?value:""
+            var rows=PlanningInputs.CommonFields(snapshot.ModelKind,RuleProfileId).Select(p=>new PlanningValueRow {
+                Definition=p,RuleProfileId=RuleProfileId,Value=commonDraft.TryGetValue(ReferenceCatalog.LegacySlot(p.PropertySet)+"|"+p.Property,out var value)?value:""
             }).ToArray();
             foreach(var row in rows) {
                 row.ParentFunction=()=>rows.FirstOrDefault(r=>PlatformRules.CanonicalPropertySet(r.Definition.PropertySet)==PlatformRules.CanonicalPropertySet(row.Definition.PropertySet)&&RuleInputOptions.IsParentFunction(r.Property))?.Value;
@@ -192,7 +174,7 @@ namespace Hifc.Revit.Management
             }
             if(manualLevels.IsChecked==true && !LevelRows.Any(r=>r.Included))throw new InvalidOperationException("请至少选择一个实际建筑楼层，或取消手工指定。");
             return new PlanningSettings{
-                RuleProfileId=ruleProfileId,
+                RuleProfileId=RuleProfileId,
                 Roles=selected.Select(r=>new PlanningRoleChoice{UniqueId=r.Model.UniqueId,Slot=r.Slot,Identity=PlanningInputs.Identity(r.Model)}).ToArray(),
                 CommonValues=common,LevelsConfirmed=manualLevels.IsChecked==true,
                 BuildingLevelUniqueIds=LevelRows.Where(r=>r.Included).Select(r=>r.UniqueId).ToArray(),TopBoundaryLevelUniqueId=upper.SelectedValue as string};

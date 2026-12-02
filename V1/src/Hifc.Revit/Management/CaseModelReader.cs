@@ -168,18 +168,20 @@ namespace Hifc.Revit.Management
             if (snapshot.Stage != "报规" || snapshot.ModelKind != "单体建筑") return 0;
             var actualNames = new HashSet<string>(ReportingWorkbookTemplate.ActualLevelNames(snapshot.Elements, snapshot.Planning), StringComparer.Ordinal);
             var rules = CaseWorkflow.ForModel(snapshot.Stage, snapshot.ModelKind, snapshot.Planning?.RuleProfileId);
+            var workbookProperties = new[] { "楼层面积", "建筑基底" };
             int added = 0;
             foreach (var row in snapshot.Elements.Where(r => r.Entity == "IfcBuildingStorey" && actualNames.Contains(r.Name) &&
-                !r.Fields.Any(f => f.PropertySet == FloorAreaPolicy.FloorSet && f.Property == "楼层面积")))
+                workbookProperties.Any(p => !r.Fields.Any(f => f.PropertySet == FloorAreaPolicy.FloorSet && f.Property == p))))
             {
                 var level = doc.GetElement(new ElementId(row.Id)) as Level;
                 if (level == null || level.UniqueId != row.UniqueId)
                     throw new InvalidOperationException("报规表楼层已被替换，请重新全面检查。");
                 var source = InventoryForDetection(doc, level);
                 ReadFieldsCore(doc, level, source, rules, snapshot.ModelKind, null, snapshot.Planning, true);
-                var area = source.Fields.SingleOrDefault(f => f.PropertySet == FloorAreaPolicy.FloorSet && f.Property == "楼层面积");
-                if (area == null) continue;
-                row.Fields = row.Fields.Concat(new[] { area }).ToArray();
+                var newFields = source.Fields.Where(f => f.PropertySet == FloorAreaPolicy.FloorSet && workbookProperties.Contains(f.Property)
+                    && !row.Fields.Any(existing => existing.PropertySet == f.PropertySet && existing.Property == f.Property)).ToArray();
+                if (newFields.Length == 0) continue;
+                row.Fields = row.Fields.Concat(newFields).ToArray();
                 row.Slots = row.Slots.Concat(source.Slots).Distinct().ToArray();
                 row.Classified = true; row.InventoryOnly = false;
                 row.Recognition = "报规表采用已确认楼层及明确计量载体所属楼层，保留该标高的原名称和面积属性来源。";
@@ -190,7 +192,7 @@ namespace Hifc.Revit.Management
         private static void ReadFieldsCore(Document doc, Element element, ModelElementCheck row, CaseRule[] rules, string kind, UndergroundResult underground, PlanningSettings planning, bool allowWorkbookLevel)
         {
             planning = planning ?? PlatformContext.Settings(doc);
-            var profileId = PlatformContext.ProfileForStage(PlatformContext.Stage(doc), planning.RuleProfileId);
+            var profileId = PlatformContext.ProfileForStage(PlatformContext.Stage(doc));
             if (rules.Length == 0 || row.Entity == "LINK") return;
             if(CaseWorkflow.AreaSlots.Contains(row.Slot) && !(element is Area))
             {row.CoverageNote="该报规区域类目需要面积（Area）载体，请核对模型；不将其他构件强制改为 IfcSpace。";return;}

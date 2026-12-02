@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace Hifc.Reference
 {
@@ -48,6 +49,18 @@ namespace Hifc.Reference
         public string Name { get; set; }
         public decimal? ElevationM { get; set; }
         public decimal? HeightM { get; set; }
+        public decimal? DeclaredBuildingArea { get; set; }
+        public decimal? BuildingAreaDifference { get; set; }
+        public decimal? BuildingAreaDifferencePercent { get; set; }
+        public bool DeclaredBuildingAreaNeedsReview { get; set; }
+        public object DeclaredBuildingAreaCell => DeclaredBuildingArea.HasValue ? (object)DeclaredBuildingArea.Value
+            : DeclaredBuildingAreaNeedsReview ? "待核对" : "未填写";
+        public bool? BuildingFootprint { get; set; }
+        public decimal? FootprintArea { get; set; }
+        public string FootprintMark => IsTotal ? "—" : BuildingFootprint == true ? "是" : BuildingFootprint == false ? "否" : "未填写";
+        public string FootprintDisplay => BuildingFootprint == true
+            ? FootprintMark + " · " + (FootprintArea.HasValue ? FootprintArea.Value.ToString("0.00", CultureInfo.InvariantCulture) + "㎡" : "待核对")
+            : FootprintMark;
         public string FunctionSummary { get; set; }
         public string SourceLevels { get; set; }
         public int[] ElementIds { get; set; } = new int[0];

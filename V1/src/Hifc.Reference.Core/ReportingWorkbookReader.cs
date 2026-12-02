@@ -187,13 +187,23 @@ namespace Hifc.Reference
             var level = headers.FirstOrDefault(c => c.Value.Trim() == "楼层" || c.Value.Trim() == "楼层名称")?.Column ?? 0;
             var unit = headers.FirstOrDefault(c => c.Value.Trim() == "单位")?.Column ?? 0;
             var note = headers.FirstOrDefault(c => c.Value.Trim() == "备注")?.Column ?? 0;
+            var required = headers.FirstOrDefault(c => c.Value.Trim() == "必填项")?.Column ?? 0;
+            var footprintHeader = headers.FirstOrDefault(c => c.Value.Trim() == "建筑基底");
             string kind = Metadata(sheet, header.Row, "模型类型");
             if (kind != "单体建筑" && kind != "总图") kind = sheet.Name.Contains("总图") ? "总图" : "单体建筑";
-            var table = new ReportingWorkbookTable { Id = sha + ":" + sheet.Name + ":" + kind, SheetName = sheet.Name, Kind = kind, BuildingName = Metadata(sheet, header.Row, "建筑名称") };
+            var table = new ReportingWorkbookTable { Id = sha + ":" + sheet.Name + ":" + kind, SheetName = sheet.Name, Kind = kind, BuildingName = Metadata(sheet, header.Row, "建筑名称"),
+                HasFootprintColumn=kind=="单体建筑"&&footprintHeader!=null };
             var items = new List<ReportingWorkbookItem>();
             foreach (var row in sheet.Cells.Values.Where(c => c.Row > header.Row && c.Column == header.Column && !string.IsNullOrWhiteSpace(c.Value)).OrderBy(c => c.Row))
+            {
                 items.Add(Item(sheet, row, sheet.At(row.Row, valueColumn), level > 0 ? sheet.At(row.Row, level) : null,
                     unit > 0 ? sheet.At(row.Row, unit) : null, note > 0 ? sheet.At(row.Row, note) : null, path, sha));
+                if (kind == "单体建筑" && required > 0 && sheet.At(row.Row, required).Value.Trim() == "必填"
+                    && ReportingWorkbookInputRules.BuildingReviewAreas.Contains(items.Last().Field))
+                    table.RequiresBuildingAreaReview = true;
+                if (table.HasFootprintColumn && items.Last().Field == "楼层面积" && level > 0)
+                    items.Add(Item(sheet, footprintHeader, sheet.At(row.Row, footprintHeader.Column), sheet.At(row.Row, level), null, null, path, sha));
+            }
             table.Items = items.ToArray();
             if (string.IsNullOrWhiteSpace(table.BuildingName)) table.BuildingName = items.FirstOrDefault(i => i.Field == "建筑名称")?.Value ?? "";
             Finish(table); yield return table;

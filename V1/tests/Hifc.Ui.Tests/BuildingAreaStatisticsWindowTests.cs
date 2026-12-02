@@ -55,7 +55,12 @@ internal static class BuildingAreaStatisticsWindowTests
             },
             Total = new BuildingAreaFloor { Name = "合计", IsTotal = true, FunctionSummary = "本楼栋纳入统计的全部功能", DeclaredProjectionArea = 200m, GeometricArea = 211.125m, CalculatedArea = 200m, FloorRatioArea = 180m, NonFloorRatioArea = 20m, DifferenceArea = -11.125m, DifferencePercent = -11.125m / 211.125m * 100m, ExceedsTolerance = true, Complete = complete },
             Components = new[] { one, corridor, two, excluded }, Pending = complete ? new BuildingAreaComponent[0] : new[] { excluded },
-            Comparisons = new[] { new BuildingAreaComparison { Name = "总建筑面积", AttributeValue = 190m, CalculatedValue = 200m, Difference = -10m, DifferencePercent = -10m / 200m * 100m, ExceedsTolerance = true, Notes = "项目属性与统计值不一致" } }
+            Comparisons = new[] {
+                new BuildingAreaComparison { Name = "项目建筑面积", AttributeValue = 188m, CalculatedValue = 200m,
+                    Difference = -12m, DifferencePercent = -6m, ExceedsTolerance = true, Notes = "与各层计算面积合计比较（按计算系数）" },
+                new BuildingAreaComparison { Name = "建筑基底面积", AttributeValue = 234.98m, AttributeOnly = true,
+                    Notes = "取自项目信息「投影面积」。基底标高 1F。" }
+            }
         };
     }
 
@@ -63,17 +68,33 @@ internal static class BuildingAreaStatisticsWindowTests
     {
         check("building_area_window_has_floor_amounts_pinned_total_and_secondary_detail_tabs", () => {
             var window = Window(); try {
-                var report = Report(); window.ShowReport(report);
+                var report = Report();
+                report.Floors[0].BuildingFootprint = true; report.Floors[0].FootprintArea = 234.98m;
+                report.Floors[0].DeclaredBuildingArea = 125m;
+                report.Floors[0].BuildingAreaDifference = 5m;
+                report.Floors[0].BuildingAreaDifferencePercent = 5m / 120m * 100m;
+                window.ShowReport(report);
                 var headers = window.FloorGrid.Columns.Select(c => c.Header.ToString()).ToArray();
-                foreach (var title in new[] { "楼层", "层高 m", "使用性质及计算面积", "申报投影 m²", "实际几何 m²", "计算面积 m²", "计容面积 m²", "不计容 m²", "几何差值 m²", "差异 %", "备注" })
-                    Assert(headers.Contains(title), "Missing area column: " + title);
+                Assert(headers.SequenceEqual(new[] { "楼层", "基底", "层高 m", "使用性质及计算面积",
+                    "申报投影 m²", "实际几何投影 m²", "投影差值 m²", "投影差值百分比 %",
+                    "申报计算面积 m²", "实际计算面积 m²", "计算面积差值 m²", "计算面积差值百分比 %", "计容面积 m²", "不计容面积 m²" }),
+                    "Floor columns are missing or out of order: " + string.Join(" / ", headers));
+                Assert(Cell(window.FloorGrid, "申报计算面积 m²", report.Floors[0]) == "125.00" &&
+                    Cell(window.FloorGrid, "实际计算面积 m²", report.Floors[0]) == "120.00" &&
+                    Cell(window.FloorGrid, "计算面积差值 m²", report.Floors[0]) == "+5.00" &&
+                    Cell(window.FloorGrid, "计算面积差值百分比 %", report.Floors[0]) == "+4.17" &&
+                    Cell(window.FloorGrid, "申报计算面积 m²", report.Floors[1]) == "未填写", "Stored level area did not display independently");
                 Assert(window.TotalGrid.Items.Count == 1 && ReferenceEquals(window.TotalGrid.Items[0], report.Total), "Pinned total is absent or replaced by recomputed values");
                 Assert(window.TotalGrid.Columns.Count == window.FloorGrid.Columns.Count && window.TotalGrid.FontWeight == FontWeights.SemiBold, "Total does not retain the floor columns and visual emphasis");
-                Assert(window.DetailTabs.Items.Count == 4 && window.ComponentGrid.Items.Count == 4 && window.ComparisonGrid.Items.Count == 1, "Component details or project comparisons missing");
+                Assert(window.DetailTabs.Items.Count == 3 && window.ComponentGrid.Items.Count == 4 && window.ComparisonGrid.Items.Count == 2, "Component details or project comparisons missing");
+                Assert(Cell(window.FloorGrid, "基底", report.Floors[0]) == "是 · 234.98㎡" &&
+                    Cell(window.TotalGrid, "基底", report.Total) == "—", "Footprint amount is missing or added to the total");
                 window.Show(); window.UpdateLayout();
                 Assert(Descendants<TextBlock>(window.DocumentSelector).Any(t => t.Text == "1# 供养楼"), "Document selector shows a CLR type instead of the model name");
                 Assert(((Grid)window.Content).Background != null, "Standalone capture has no readable surface");
                 Assert(window.TotalGrid.ActualHeight >= 38 && window.FloorGrid.ActualHeight > 100, "Floor content or pinned total collapsed");
+                Assert(Descendants<DataGrid>(((TabItem)window.DetailTabs.Items[0]).Content as DependencyObject).Contains(window.ComparisonGrid),
+                    "Project comparison is outside the floor tab");
                 Assert(window.Width == 1200 && window.FloorGrid.Columns.Sum(c => c.Width.Value) <= 1120, "Primary area table no longer fits the compact window");
                 Program.Screenshot(window, Path.Combine(output, "building-area-statistics.png"));
                 window.Width = 1000; window.Height = 650; window.UpdateLayout();
@@ -154,30 +175,29 @@ internal static class BuildingAreaStatisticsWindowTests
             var window = Window(); try {
                 window.ShowReport(Report(complete: false));
                 Assert(window.PendingGrid.Items.Count == 1 && window.StatusText.Text.Contains("缺项") && window.ExportButton.IsEnabled, "Incomplete report hidden or export blocked");
-                var height = (Binding)((DataGridTextColumn)window.FloorGrid.Columns[1]).Binding;
+                var height = (Binding)((DataGridTextColumn)window.FloorGrid.Columns.Single(c => c.Header.ToString() == "层高 m")).Binding;
                 Assert((string)height.Converter.Convert(null, typeof(string), null, CultureInfo.InvariantCulture) == "待补", "Missing amount displayed as zero or empty");
                 Assert((string)height.Converter.Convert(3.6m, typeof(string), null, CultureInfo.InvariantCulture) == "3.60", "Decimal display does not have two places");
-                var diff = (Binding)((DataGridTextColumn)window.FloorGrid.Columns.Single(c => c.Header.ToString() == "几何差值 m²")).Binding;
+                var diff = (Binding)((DataGridTextColumn)window.FloorGrid.Columns.Single(c => c.Header.ToString() == "投影差值 m²")).Binding;
                 Assert((string)diff.Converter.Convert(-11.125m, typeof(string), null, CultureInfo.InvariantCulture) == "-11.13", "Declared minus measured difference is not signed and rounded");
                 Assert((string)diff.Converter.Convert(11.125m, typeof(string), null, CultureInfo.InvariantCulture) == "+11.13", "Positive difference sign is missing");
                 Assert(window.FloorGrid.RowStyle.Triggers.OfType<DataTrigger>().Any(t => ((Binding)t.Binding).Path.Path == "ExceedsTolerance"), "Tolerance exceedances lack warning style");
                 Assert(window.ComparisonGrid.RowStyle.Triggers.Count > 0, "Project comparisons lack warning style");
                 window.Show(); window.DetailTabs.SelectedIndex = 2; window.UpdateLayout();
                 Program.Screenshot(window, Path.Combine(output, "building-area-statistics-pending.png"));
-                window.DetailTabs.SelectedIndex = 3; window.UpdateLayout();
+                window.DetailTabs.SelectedIndex = 0; window.UpdateLayout();
                 Program.Screenshot(window, Path.Combine(output, "building-area-statistics-comparisons.png"));
             } finally { window.Close(); }
         });
-        check("building_area_empty_notes_and_inapplicable_total_fields_are_not_false_pending_items", () => {
+        check("building_area_inapplicable_total_fields_are_not_false_pending_items", () => {
             var window = Window(); try {
                 var report = Report(); report.Floors[0].Notes = ""; report.Floors[1].Notes = null;
                 report.Total.HeightM = 9m; report.Total.FunctionSummary = "不应作为合计使用性质显示"; report.Total.Notes = " ";
                 window.ShowReport(report);
-                Assert(Cell(window.FloorGrid, "备注", report.Floors[0]) == "—" && Cell(window.FloorGrid, "备注", report.Floors[1]) == "—", "Empty optional notes are displayed as missing data");
-                Assert(Cell(window.TotalGrid, "层高 m", report.Total) == "—" && Cell(window.TotalGrid, "使用性质及计算面积", report.Total) == "—" && Cell(window.TotalGrid, "备注", report.Total) == "—", "Inapplicable total fields are displayed as pending");
-                Assert(Cell(window.TotalGrid, "计算面积 m²", report.Total) == "200.00", "Total numeric values were hidden with inapplicable fields");
+                Assert(Cell(window.TotalGrid, "层高 m", report.Total) == "—" && Cell(window.TotalGrid, "使用性质及计算面积", report.Total) == "—", "Inapplicable total fields are displayed as pending");
+                Assert(Cell(window.TotalGrid, "实际计算面积 m²", report.Total) == "200.00", "Total numeric values were hidden with inapplicable fields");
                 report.Floors[0].GeometricArea = null;
-                Assert(Cell(window.FloorGrid, "实际几何 m²", report.Floors[0]) == "待补", "Genuinely missing geometry is hidden as inapplicable");
+                Assert(Cell(window.FloorGrid, "实际几何投影 m²", report.Floors[0]) == "待补", "Genuinely missing geometry is hidden as inapplicable");
                 window.Show(); window.UpdateLayout();
                 Program.Screenshot(window, Path.Combine(output, "building-area-statistics-empty-notes.png"));
             } finally { window.Close(); }
@@ -193,17 +213,15 @@ internal static class BuildingAreaStatisticsWindowTests
                 var incomplete = new BuildingAreaComparison { Name = "项目建筑面积", AttributeValue = 200m };
                 Assert(Cell(window.ComparisonGrid, "统计值 m²", incomplete) == "待补", "Normal missing comparison calculation was hidden");
                 var comparison = Report().Comparisons[0];
-                Assert(Cell(window.ComparisonGrid, "统计值 m²", comparison) == "200.00" && Cell(window.ComparisonGrid, "差值 m²", comparison) == "-10.00", "Normal comparison numbers were changed by the attribute-only display rule");
+                Assert(Cell(window.ComparisonGrid, "统计值 m²", comparison) == "200.00" && Cell(window.ComparisonGrid, "差值 m²", comparison) == "-12.00", "Normal comparison numbers were changed by the attribute-only display rule");
             } finally { window.Close(); }
         });
-        check("building_area_compact_notes_keep_complete_text_in_tooltip_and_selected_details", () => {
+        check("building_area_notes_are_available_in_selected_details_without_a_floor_column", () => {
             var window = Window(); try {
                 var report = Report(); report.Floors[0].Notes = "这是完整的长备注，包含来源说明、几何并集口径和仍需人工确认的事项，不应迫使主表变宽或将楼层行撑成很高的段落。";
                 window.ShowReport(report); window.FloorGrid.SelectedItem = report.Floors[0];
                 Assert(window.SelectionDetails.Text.Contains(report.Floors[0].Notes), "Compact notes lost their full text in details");
-                var noteColumn = (DataGridTextColumn)window.FloorGrid.Columns.Single(c => c.Header.ToString() == "备注");
-                Assert(noteColumn.Width.Value <= 140 && noteColumn.ElementStyle.Setters.OfType<Setter>().Any(s => s.Property == ToolTipService.ToolTipProperty && s.Value is Binding), "Compact notes lost the tooltip");
-                Assert(noteColumn.ElementStyle.Setters.OfType<Setter>().Any(s => s.Property == TextBlock.TextWrappingProperty && (TextWrapping)s.Value == TextWrapping.NoWrap), "Long notes dominate the compact table");
+                Assert(window.FloorGrid.Columns.All(c => c.Header.ToString() != "备注"), "The floor table still has a notes column");
             } finally { window.Close(); }
         });
     }

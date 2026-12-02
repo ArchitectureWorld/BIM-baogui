@@ -128,6 +128,12 @@ namespace Hifc.Reference
                         }
                         else
                         {
+                            if (ControlLinePolicy.IsLegacyTypeCorrection(field))
+                            {
+                                result.Add(Item(row, group.Key, rule.Name, value, null, "CONTROL_LINE_TYPE_CORRECTION",
+                                    "本次 IFC 按“" + ControlLinePolicy.TotalLandType + "”导出。可通过属性写入更新模型中的旧值。"));
+                                continue;
+                            }
                             var error=PlatformRules.ValueError(group.Key,rule.Name,value,parent);
                             if(error!=null||field!=null&&!field.Valid)
                                 result.Add(Item(row,group.Key,rule.Name,value,null,"HIFC_PLATFORM_INPUT_REVIEW",error??field.Detail??"当前值需核对。",true));

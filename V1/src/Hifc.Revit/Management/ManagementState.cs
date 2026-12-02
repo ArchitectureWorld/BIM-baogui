@@ -26,7 +26,7 @@ namespace Hifc.Revit.Management
         public ManualWrite[] ManualWrites { get; set; } = new ManualWrite[0];
         public ReportingWorkbookDecision[] PendingWorkbooks { get; set; } = new ReportingWorkbookDecision[0];
         public UndergroundSettings Underground { get; set; } = new UndergroundSettings();
-        public PlanningSettings Planning { get; set; } = new PlanningSettings();
+        public PlanningSettings Planning { get; set; } = new PlanningSettings { RuleProfileId = PlatformRules.ProfileId };
         internal void RebindDocumentKey(string key)
         {
             DocumentKey=key;
@@ -56,6 +56,7 @@ namespace Hifc.Revit.Management
             value.Drafts = value.Drafts ?? new EditRequest[0]; value.ManualWrites = value.ManualWrites ?? new ManualWrite[0];
             value.Underground=value.Underground??new UndergroundSettings();
             value.Planning=value.Planning??new PlanningSettings();
+            value.Planning.RuleProfileId=PlatformRules.ProfileId;
             value.PendingWorkbooks=value.PendingWorkbooks??new ReportingWorkbookDecision[0];
             return value;
         }

@@ -47,12 +47,6 @@ internal static class PlatformInputTests
         return (Window)Activator.CreateInstance(type, Flags, null,
             new object[] { new ModelSnapshot { Title = "平台输入回归", ModelKind = kind }, settings ?? new PlanningSettings() }, null);
     }
-    static ComboBox Selector(Window window)
-    {
-        var field = window.GetType().GetField("ProfileSelector", Flags);
-        Assert(field != null, "Calculation settings have no explicit rule profile selector");
-        return (ComboBox)field.GetValue(window);
-    }
     static object[] Rows(Window window) => ((IEnumerable)Get(window, "ValueRows")).Cast<object>().ToArray();
     static object Row(Window window, string property, string slot = null)
     {
@@ -152,6 +146,7 @@ internal static class PlatformInputTests
             try {
                 window.Show(); window.StageSelector.SelectedItem = "报规"; window.KindSelector.SelectedItem = "总图"; window.StartFullCheck();
                 var editor = Edit(window, line, "红线类型");
+                Assert(editor.Items.Cast<string>().Contains("总用地控制红线"), "Confirmed total-land option is missing from the redline dropdown");
                 Assert(editor.Items.Cast<string>().Contains(value), "Confirmed net-land redline is absent from the editor");
                 Assert(!editor.Items.Cast<string>().Contains("净用地规划控制红线"), "Superseded redline spelling remains in the dropdown");
                 Type(editor, value); Commit(window);
@@ -178,46 +173,41 @@ internal static class PlatformInputTests
                 Assert(settings.LevelsConfirmed&&settings.BuildingLevelUniqueIds.SequenceEqual(new[]{"B1"}),"manual save lost automatic indoor level");
             } finally { window.Close(); }
         });
-        check("platform_profile_switch_refreshes_automatic_building_levels_before_manual_save",()=>{
+        check("province_rules_include_indoor_parking_level_by_default",()=>{
             var window=LevelPlanning(new PlanningSettings());
             try {
                 window.Show();Pump(window);
-                Assert(LevelCheck(window,"1F").IsChecked==true&&LevelCheck(window,"B1").IsChecked==false,"legacy default scope is not isolated from indoor parking");
-                Selector(window).SelectedValue=Profile;Pump(window);
-                Assert(LevelCheck(window,"B1").IsChecked==true,"profile switch left the visible indoor-parking level unchecked");
-                Selector(window).SelectedValue="";Pump(window);
-                Assert(LevelCheck(window,"B1").IsChecked==false,"switching back retained the platform-only automatic level");
-                Selector(window).SelectedValue=Profile;Pump(window);
+                Assert(LevelCheck(window,"1F").IsChecked==true&&LevelCheck(window,"B1").IsChecked==true,"Default scope omitted the indoor parking storey");
                 ((CheckBox)window.GetType().GetField("manualLevels",Flags).GetValue(window)).IsChecked=true;
                 var saved=Saved(window);
-                Assert(saved.LevelsConfirmed&&saved.BuildingLevelUniqueIds.OrderBy(s=>s).SequenceEqual(new[]{"1F","B1"}),"same-window profile switch and manual save lost an automatic level");
+                Assert(saved.LevelsConfirmed&&saved.BuildingLevelUniqueIds.OrderBy(s=>s).SequenceEqual(new[]{"1F","B1"}),"Manual save lost an automatic level");
             } finally { window.Close(); }
         });
-        check("platform_profile_switch_preserves_manual_level_edits",()=>{
+        check("province_rules_preserve_manual_level_edits",()=>{
             var window=LevelPlanning(new PlanningSettings{RuleProfileId=Profile,LevelsConfirmed=true,BuildingLevelUniqueIds=new[]{"1F"}});
             try {
                 window.Show();Pump(window);
                 var first=LevelCheck(window,"1F");first.IsChecked=false;first.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateSource();
                 var basement=LevelCheck(window,"B1");basement.IsChecked=true;basement.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateSource();
-                Selector(window).SelectedValue="";Selector(window).SelectedValue=Profile;Pump(window);
-                Assert(LevelCheck(window,"1F").IsChecked==false&&LevelCheck(window,"B1").IsChecked==true,"profile switch overwrote explicit manual checkbox edits");
+                Pump(window);
+                Assert(LevelCheck(window,"1F").IsChecked==false&&LevelCheck(window,"B1").IsChecked==true,"Manual checkbox edits were overwritten");
                 var saved=Saved(window);
                 Assert(saved.LevelsConfirmed&&saved.BuildingLevelUniqueIds.SequenceEqual(new[]{"B1"}),"manual level edits were changed before save");
             } finally { window.Close(); }
         });
-        check("platform_profile_is_explicit_and_switching_preserves_unsaved_common_values", () => {
+        check("one_province_rule_without_selector_preserves_existing_common_values", () => {
             var previous = new PlanningSettings(); previous.CommonValues["建筑技术|建筑类型名称"] = "旧模型用途";
             previous.CommonValues["未显示类目|保留值"] = "已有业务值";
             var window = Planning(previous);
             try {
-                window.Show(); Pump(window); var selector = Selector(window);
-                Assert((string)selector.SelectedValue == "", "Platform rules silently became the default for every model");
+                window.Show(); Pump(window);
+                Assert(window.GetType().GetField("ProfileSelector", Flags) == null, "Calculation settings still request a regional choice");
+                Assert(Visuals<TextBlock>(window).Any(t=>t.Text.Contains("湖北省报规规则")), "Province rule title is missing");
                 Type(CommonEditor(window, "建筑编号"), "已确认楼栋 A");
-                selector.SelectedValue = Profile; Pump(window);
-                Assert((string)Get(Row(window, "建筑编号"), "Value") == "已确认楼栋 A", "Switching profile discarded the draft");
+                Pump(window);
+                Assert((string)Get(Row(window, "建筑编号"), "Value") == "已确认楼栋 A", "Editing discarded the draft");
                 Assert((string)Get(Row(window, "建筑类型名称"), "Value") == "旧模型用途", "Invalid legacy value was silently replaced");
                 Assert(!string.IsNullOrEmpty((string)Get(Row(window, "建筑类型名称"), "ValueHint")), "Invalid legacy value has no local hint");
-                selector.SelectedValue = ""; selector.SelectedValue = Profile; Pump(window);
                 var saved = Saved(window);
                 Assert((string)Get(saved, "RuleProfileId") == Profile && saved.CommonValues["建筑技术|建筑编号"] == "已确认楼栋 A" && saved.CommonValues["未显示类目|保留值"] == "已有业务值", "Profile or values were not retained");
                 Assert(string.IsNullOrEmpty((string)Get(previous, "RuleProfileId")) && !previous.CommonValues.ContainsKey("建筑技术|建筑编号"), "Dialog mutated the existing model settings before save");
@@ -226,7 +216,7 @@ internal static class PlatformInputTests
         check("platform_common_enums_link_parent_function_without_defaulting_child", () => {
             var window = Planning();
             try {
-                window.Show(); Selector(window).SelectedValue = Profile; Pump(window);
+                window.Show(); Pump(window);
                 Assert(Rows(window).All(r => string.IsNullOrEmpty((string)Get(r, "Value"))), "Template defaults were inserted as business facts");
                 Assert(Saved(window).CommonValues.Count==0,"Opening a platform profile created common business values");
                 var parent = CommonEditor(window, "主功能类别"); Type(parent, "学校"); Pump(window);
@@ -245,7 +235,7 @@ internal static class PlatformInputTests
         check("platform_building_and_green_choices_preserve_complete_rule_labels", () => {
             var window = Planning();
             try {
-                window.Show(); Selector(window).SelectedValue = Profile; Pump(window);
+                window.Show(); Pump(window);
                 var types = CommonEditor(window, "建筑类型名称").Items.Cast<string>().Where(v => v != "").ToArray();
                 Assert(types.SequenceEqual(new[] { "住宅", "公建", "中小学等", "幼儿园等" }), "Building type is mixed with use or legacy presets");
                 var categories = CommonEditor(window, "建筑类别").Items.Cast<string>().ToArray();
@@ -255,7 +245,7 @@ internal static class PlatformInputTests
             } finally { window.Close(); }
             window = Planning(kind: "总图");
             try {
-                window.Show(); Selector(window).SelectedValue = Profile; Pump(window);
+                window.Show(); Pump(window);
                 var green = CommonEditor(window, "绿地类型");
                 Assert(green.Items.Cast<string>().Count(v => v != "") == 9 && green.Text == "", "Green type is missing choices or silently defaults");
                 Assert(string.IsNullOrEmpty((string)Get(Row(window, "折算系数","绿地"), "Value")), "Green factor silently defaulted to one");
@@ -265,7 +255,7 @@ internal static class PlatformInputTests
             var window = Planning();
             PlanningSettings saved;
             try {
-                window.Show(); Selector(window).SelectedValue = Profile; Pump(window);
+                window.Show(); Pump(window);
                 var editor = CommonEditor(window, "建筑用途名称");
                 Assert(editor.Items.Cast<string>().Contains("塔楼"), "School usage cannot be selected");
                 Type(editor, "塔楼"); Pump(window);
@@ -371,12 +361,14 @@ internal static class PlatformInputTests
             var window = new ManagerWindow(fake, directory); fake.Window = window;
             try {
                 window.Show(); window.StageSelector.SelectedItem = "报规"; window.KindSelector.SelectedItem = "总图"; window.StartFullCheck();
-                Assert(window.DiagnosticText.Contains("旧案例参考") && window.DiagnosticText.Contains("未选择地区平台规则"), "Old reference rules are presented as selected platform compliance");
+                Assert(window.DiagnosticText.Contains("湖北省报规规则") && !window.DiagnosticText.Contains("未选择地区平台规则"), "Diagnostics still require regional selection");
                 var element = fake.Snapshot.Elements[0]; window.ElementGrid.SelectedItem = element;
                 window.StageValue(element.Fields[0], "人工确认的场地名称");
-                var settings = new PlanningSettings(); Set(settings, "RuleProfileId", Profile); window.SetPlanningSettings(settings);
+                var settings = new PlanningSettings { RuleProfileId = "obsolete", CommonValues = { ["绿地|折算系数"] = "1" } };
+                window.SetPlanningSettings(settings);
                 var state = new ManagementStateStore(directory, fake.Snapshot.DocumentKey).Load();
                 Assert((string)Get(state.Planning, "RuleProfileId") == Profile && state.Drafts.Single().Value == "人工确认的场地名称", "Selecting a rule profile discarded a per-element draft");
+                Assert(state.Planning.CommonValues["绿地|折算系数"]=="1","Normalizing a stored rule ID deleted a confirmed business value");
                 Assert(element.Fields[0].Value == "场地", "Saving settings wrote the model value before step 4");
             } finally { window.Close(); }
         });

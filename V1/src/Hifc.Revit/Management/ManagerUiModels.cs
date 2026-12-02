@@ -10,26 +10,12 @@ namespace Hifc.Revit.Management
         internal static string For(string property, string rawType, bool editable)
             => editable && rawType == "Real" && property?.EndsWith("面积", StringComparison.Ordinal) == true ? Text : "";
     }
-    internal sealed class RuleProfileOption
-    {
-        public string Id { get; set; }
-        public string Title { get; set; }
-    }
     internal static class RuleInputOptions
     {
-        internal const string PlatformTitle = "保康县420626报规(2026-11-04必填补充)";
         internal static bool IsParentFunction(string property) => ClassificationInputs.IsParent(property);
         internal static bool IsChildFunction(string property) => ClassificationInputs.IsChild(property);
         internal static string[] Choices(string profileId, string propertySet, string property, string parentFunction = null)
-        {
-            var items = ClassificationInputs.Supports(propertySet,property)?ClassificationInputs.Choices(propertySet,property,parentFunction)
-                : PlatformRules.IsActive(profileId)?PlatformRules.Choices(propertySet,property,parentFunction):new string[0];
-            // Keep the earlier factory/office presets in old-case mode; the
-            // selected platform profile still shows its own source dictionary.
-            if(!PlatformRules.IsActive(profileId)&&PlatformRules.CanonicalPropertySet(propertySet)=="Pset_建筑技术信息属性集"&&property=="建筑类型名称")
-                items=items.Concat(new[]{"厂房","办公","生活服务设施","其它设施"}).Distinct(StringComparer.Ordinal).ToArray();
-            return items.Length == 0 ? items : new[] { "" }.Concat(items).ToArray();
-        }
+            => FieldInputOptions.Choices(profileId,propertySet,property,parentFunction);
         internal static string ValueHint(string profileId, string propertySet, string property, string value, string parentFunction = null)
         {
             if(ClassificationInputs.Supports(propertySet,property))
@@ -44,9 +30,9 @@ namespace Hifc.Revit.Management
             var error = PlatformRules.ValueError(propertySet, property, value, parentFunction);
             return string.IsNullOrEmpty(error) ? "" : "当前规则需核对：" + error;
         }
-        internal static string Scope(string profileId) => PlatformRules.IsActive(profileId)
-            ? "规则方案：" + PlatformTitle + "。仅核对当前模型适用的分类和计算输入，不要求每个项目包含全部规则类目。模板默认值不作为模型事实。"
-            : "规则方案：旧案例参考。未选择地区平台规则；案例检查完成不能代替平台验收。";
+        internal static string Scope(string stage) => stage == "报规"
+            ? PlatformRules.Title + "。按当前模型实际适用的类目和计算输入核对。"
+            : "请确认当前模型的报规阶段。";
     }
     internal sealed class ModelSnapshot
     {
@@ -99,6 +85,17 @@ namespace Hifc.Revit.Management
         public string Action { get; set; }
         public string Binding { get; set; }
         public string Detail { get; set; }
+        public StiltFloorTypeChange TypeChange { get; set; }
+    }
+    internal sealed class StiltFloorTypeChange
+    {
+        public string Origin { get; set; }
+        public string BaseName { get; set; }
+        public string Slot { get; set; }
+        public string TargetName { get; set; }
+        public string TargetId { get; set; }
+        public string SourceType { get; set; }
+        public string Construction { get; set; }
     }
     internal sealed class EditPreview
     {
@@ -108,6 +105,7 @@ namespace Hifc.Revit.Management
         public EditRequest Request { get; set; }
         public EditChange[] Changes { get; set; }
         public string[] Conflicts { get; set; } = new string[0];
+        public string[] Notices { get; set; } = new string[0];
         public string ScanId { get; set; }
         public ModelElementCheck[] ProposedElements { get; set; } = new ModelElementCheck[0];
     }

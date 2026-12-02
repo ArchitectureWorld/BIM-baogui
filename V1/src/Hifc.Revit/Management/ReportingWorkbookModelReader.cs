@@ -9,6 +9,7 @@ namespace Hifc.Revit.Management
     {
         internal string Kind { get; set; }
         internal string BuildingName { get; set; }
+        internal string RuleProfileId { get; set; }
         internal string[] LevelNames { get; set; } = new string[0];
     }
 
@@ -23,9 +24,10 @@ namespace Hifc.Revit.Management
             if (kind != "总图" && kind != "单体建筑") kind = ExportDestinationPicker.Detect(document).Kind;
             if (kind != "总图" && kind != "单体建筑")
                 throw new InvalidOperationException("请先在模型属性管理中确认当前模型属于总图或单体建筑。");
-            if (kind == "总图") return new ReportingWorkbookModelStructure { Kind = kind, BuildingName = "总图" };
+            var profile=PlatformRules.ProfileId;
+            if (kind == "总图") return new ReportingWorkbookModelStructure { Kind = kind, BuildingName = "总图",RuleProfileId=profile };
 
-            var property = CaseExportPolicy.SourceProperties(PlatformContext.ProfileId(document))
+            var property = CaseExportPolicy.SourceProperties(profile)
                 .FirstOrDefault(p => p.Entity == "IfcBuilding" && p.Property == "建筑名称");
             var name = property == null ? null : ReferencePolicy.ToBridgeValue(ReferencePolicy.Resolve(
                 RevitMappingService.Reads(document, document.ProjectInformation, property.SourceParameter), property.SourceParameter));
@@ -35,7 +37,7 @@ namespace Hifc.Revit.Management
                 .Where(e => e is Level || e is Floor || e is RoofBase || e is Area || e.Category?.Id.IntegerValue == (int)BuiltInCategory.OST_GenericModel)
                 .Select(e => CaseModelReader.InventoryForDetection(document, e)).ToArray();
             return new ReportingWorkbookModelStructure {
-                Kind = kind, BuildingName = name,
+                Kind = kind, BuildingName = name,RuleProfileId=profile,
                 LevelNames = ReportingWorkbookTemplate.ActualLevelNames(rows, PlatformContext.Settings(document))
             };
         }

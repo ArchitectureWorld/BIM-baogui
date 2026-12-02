@@ -42,6 +42,26 @@ internal static class CaseWorkflowTests
             Assert(!(bool)Value(rules.Single(r => (string)Value(r, "Slot") == "总平构件"), "Required"));
             Assert(!(bool)Value(rules.Single(r => (string)Value(r, "Slot") == "窗"), "Required"));
         });
+        check("legacy_single_building_can_manually_classify_optional_slab_roles", () => {
+            var roles = new[] { "架空", "阳台", "楼顶间", "空调板", "飘窗", "其它构件" };
+            var buildingRules = CaseWorkflow.ForModel("报规", "单体建筑", "");
+            var floor = Row("IfcSlab");
+            var selected = buildingRules.Where(r => roles.Contains(r.Slot)).ToArray();
+            Assert(selected.Length == roles.Length && selected.All(r => !r.Required && CaseWorkflow.CanClassify(r, floor)));
+            Assert(selected.All(r => !CaseWorkflow.CanClassify(r, Row("IfcRoof")) && !CaseWorkflow.CanClassify(r, Row("IfcSpace"))));
+            Assert(!CaseWorkflow.ForModel("报规", "总图", "").Any(r => roles.Contains(r.Slot)));
+            Assert(selected.Single(r => r.Slot == "阳台").Properties.Any(p => p.Property == "是否为露台" && p.ExportType == "Boolean"));
+        });
+        check("optional_legacy_slab_roles_require_manual_confirmation_even_with_residual_fields", () => {
+            var floor = Row("IfcSlab", null, "普通楼板"); floor.SuggestedSlots = new[] { "阳台" };
+            foreach (var profile in new[] { "", PlatformRules.ProfileId })
+            {
+                var candidate = CaseWorkflow.GetCandidates(floor, "单体建筑", profile).Single(c => c.Slot == "阳台");
+                Assert(!candidate.CanPrepare && candidate.RequiresReview);
+            }
+            floor.Slot = "阳台";
+            Assert(CaseWorkflow.SuggestSlots(floor, "单体建筑", "").SequenceEqual(new[] { "阳台" }));
+        });
         check("site_classification_is_explainable", () => {
             var detection = Call("Detect", new object[] { new[] { Row("IfcSlab", "规划净用地") } });
             Assert((string)Value(detection, "Kind") == "总图");

@@ -41,7 +41,9 @@ namespace Hifc.Revit
                 else return null;
             }
             var directory=ExportFileNaming.InitialDirectory(doc.PathName,Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-            var window=new ExportNamingWindow(doc.PathName,doc.Title,stage,kind,()=>DateTime.Now,directory);
+            var preferences=new ExportDestinationStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "HIFC V1","ExportDestinations"),ModelReader.Key(doc),kind);
+            var window=new ExportNamingWindow(doc.PathName,doc.Title,stage,kind,()=>DateTime.Now,directory,preferences);
             new System.Windows.Interop.WindowInteropHelper(window).Owner=ui.MainWindowHandle;
             window.BrowseDirectory=current=> {
                 using(var dialog=new System.Windows.Forms.FolderBrowserDialog {Description="选择 IFC 保存文件夹",SelectedPath=current,ShowNewFolderButton=true})
@@ -49,7 +51,9 @@ namespace Hifc.Revit
             };
             // Confirmation reads the current date and recomputes the version. The
             // existing export review still displays this path before writing.
-            return window.ShowDialog()==true?window.ConfirmedPath:null;
+            if(window.ShowDialog()!=true)return null;
+            if(window.SaveWarning!=null)TaskDialog.Show("H-IFC V1 · 导出设置",window.SaveWarning);
+            return window.ConfirmedPath;
         }
         sealed class DialogOwner:System.Windows.Forms.IWin32Window
         {public IntPtr Handle {get;}internal DialogOwner(IntPtr handle){Handle=handle;}}

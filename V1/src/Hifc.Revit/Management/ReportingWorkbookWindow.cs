@@ -30,7 +30,7 @@ namespace Hifc.Revit.Management
         readonly TextBlock issues = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
         readonly TextBlock error = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) };
         readonly TextBlock summary = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 6) };
-        readonly CheckBox retain = new CheckBox { Content = "保留当前表原始资料和来源（未映射字段仅作资料）", IsChecked = true, Margin = new Thickness(0, 8, 0, 8) };
+        readonly CheckBox retain = new CheckBox { Content = "一并保留其他原始资料和来源", IsChecked = true, Margin = new Thickness(0, 8, 0, 8) };
         readonly DataGrid referenceGrid = Table();
         bool updating;
         internal readonly ComboBox TableSelector = new ComboBox { DisplayMemberPath = "Title", MinWidth = 360 };
@@ -133,9 +133,10 @@ namespace Hifc.Revit.Management
         }
         void ExportTemplate()
         {
-            var dialog = new SaveFileDialog { Filter = "Excel 报规表模板 (*.xlsx)|*.xlsx", FileName = "报规属性表_一栋一表.xlsx", OverwritePrompt = false };
+            var dialog = new SaveFileDialog { Filter = "Excel 信息收集表 (*.xlsx)|*.xlsx", FileName = "信息收集表.xlsx", OverwritePrompt = false };
             if (dialog.ShowDialog(this) != true) return;
-            ReportingWorkbookTemplate.Write(dialog.FileName, elements.Where(e => e.Entity == "IfcBuilding").Select(BuildingName));
+            var profile=elements.SelectMany(e=>e.Fields??new FieldCheck[0]).Select(f=>f.RuleProfileId).FirstOrDefault(p=>!string.IsNullOrWhiteSpace(p));
+            ReportingWorkbookTemplate.WriteWithRules(dialog.FileName,elements.Where(e=>e.Entity=="IfcBuilding").Select(BuildingName),true,profile);
             error.Text = "模板已保存：" + dialog.FileName;
         }
         static string BuildingName(ModelElementCheck element) => (element.Fields ?? new FieldCheck[0]).FirstOrDefault(f => f.PropertySet == "Pset_建筑技术信息属性集" && f.Property == "建筑名称" && !string.IsNullOrWhiteSpace(f.Value))?.Value

@@ -6,7 +6,9 @@ namespace Hifc.Reference
         public string Name { get; set; }
         public decimal? ElevationM { get; set; }
         public decimal? HeightM { get; set; }
-        public bool BuildingFootprint { get; set; }
+        public decimal? DeclaredBuildingArea { get; set; }
+        public bool DeclaredBuildingAreaNeedsReview { get; set; }
+        public bool? BuildingFootprint { get; set; }
         public bool ExplicitBuildingLevel { get; set; }
         public bool ExplicitTopBoundary { get; set; }
         public string Notes { get; set; }

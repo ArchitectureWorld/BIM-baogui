@@ -4,7 +4,7 @@ using Hifc.Reference;
 
 internal static class ControlLineTests
 {
-    const string Label = "净用地控制红线", Set = "Pset_规划控制线信息属性集";
+    const string Label = "净用地控制红线", TotalLabel = "总用地控制红线", Set = "Pset_规划控制线信息属性集";
     static void Assert(bool ok, string reason) { if (!ok) throw new Exception(reason); }
     static ModelElementCheck Row(string native = "用地红线", string name = null, string type = null, string profile = "hubei-420626-planning-20261020")
     {
@@ -18,7 +18,7 @@ internal static class ControlLineTests
     {
         check("county_net_land_defaults_keep_name_and_type_distinct",()=>{
             var row=Row();
-            Assert(row.Fields[0].SuggestedValue==Label&&row.Fields[1].SuggestedValue=="红线","Name and enum are still forced to the same value");
+            Assert(row.Fields[0].SuggestedValue==Label&&row.Fields[1].SuggestedValue==TotalLabel,"The land-control type default still uses the old enum");
             Assert(row.Fields.All(f=>f.Value==null),"Preview changed source values");
         });
         check("county_net_land_keeps_written_names_and_types_without_forced_rewrites",()=>{
@@ -28,24 +28,32 @@ internal static class ControlLineTests
         });
         check("county_red_type_stays_required_and_validates_its_actual_enum",()=>{
             var row=Row();var fields=row.Fields;
-            Assert(ModelChecks.InputError(fields[1],"红线")==null,"Valid platform red enum rejected");
-            Assert(ModelChecks.InputError(fields[1],Label)==null,"Legacy compatible value rejected");
+            Assert(ModelChecks.InputError(fields[1],TotalLabel)==null,"Confirmed total-land option was rejected");
+            Assert(ModelChecks.InputError(fields[1],"红线")!=null,"The legacy generic red value can still be written to a recognized land-control line");
+            Assert(ModelChecks.InputError(Row("道路红线", "东侧道路红线", "红线").Fields[1],"红线")==null,"The generic red choice was removed from other lines");
             Assert(!PlanningInputs.AcceptableForRules(fields[1],fields,PlatformRules.ProfileId)&&
                 PlatformInputReview.Build(new[]{row},PlatformRules.ProfileId).Any(i=>i.Property=="红线类型"&&i.BlocksExport),"Missing required type can be exported");
             Assert(ModelChecks.InputError(fields[1],"不存在的线型")!=null,"Unknown type passed enum validation");
             Assert(ModelChecks.InputError(fields[0],"用地红线")==null,"Name is still forced to the type label");
         });
-        check("current_site_redline_value_is_exportable_without_suggestion",()=>{
+        check("legacy_land_control_redline_is_correctable_and_exportable",()=>{
             var row=Row(name:Label,type:"红线");
-            Assert(row.Fields.All(f=>f.Valid&&f.SuggestedValue==null&&f.RequiredValue==null),"Actual site value remains blocked");
-            Assert(!PlatformInputReview.Build(new[]{row},PlatformRules.ProfileId).Any(i=>i.BlocksExport),"Export preflight still blocks the actual redline");
+            Assert(row.Fields[0].SuggestedValue==null && row.Fields[1].Value=="红线" &&
+                row.Fields[1].RequiresRuleWrite && row.Fields[1].SuggestedValue==TotalLabel,"The old type was not offered for correction without changing the source");
+            var issues=PlatformInputReview.Build(new[]{row},PlatformRules.ProfileId);
+            Assert(!issues.Any(i=>i.BlocksExport) && issues.Any(i=>i.Property=="红线类型" && i.Detail.Contains(TotalLabel)),
+                "The preflight blocked the legacy redline or omitted its canonical output");
+            Assert(ControlLinePolicy.TypeForExport("红线",Label,null,null)==TotalLabel &&
+                ControlLinePolicy.TypeForExport("红线","东侧道路红线","用地红线",null)=="红线" &&
+                ControlLinePolicy.TypeForExport(null,Label,null,null)==null,"Legacy IFC value was changed outside the confirmed scope");
         });
         check("redline_pairing_accepts_red_enum_with_confirmed_net_land_name",()=>{
             Assert(RedlineRoles.Resolve(Row(name:Label,type:"红线"))==RedlineRoles.Control,"Current red enum not recognized for net-land pairing");
+            Assert(RedlineRoles.Resolve(Row(name:Label,type:TotalLabel))==RedlineRoles.Control,"Canonical total-land type broke pairing");
             Assert(RedlineRoles.Resolve(Row(name:"道路红线",type:"红线"))==null,"An arbitrary red control was paired as net land");
         });
         check("correct_net_land_control_is_idempotent",()=>{
-            Assert(Row(name:Label,type:Label).Fields.All(f=>f.Valid&&f.SuggestedValue==null),"Already correct values get repeat suggestions");
+            Assert(Row(name:Label,type:TotalLabel).Fields.All(f=>f.Valid&&f.SuggestedValue==null),"Already correct values get repeat suggestions");
         });
         check("control_rule_applies_in_reference_and_platform_profiles",()=>{
             Assert(Row(profile:"").Fields.All(f=>f.SuggestedValue==Label),"Reference profile missed confirmed control defaults");
@@ -55,6 +63,8 @@ internal static class ControlLineTests
                 var row=Row(name,name,"建筑控制线");
                 Assert(row.Fields.All(f=>f.SuggestedValue==null)&&row.Fields[0].Value==name&&row.Fields[1].Value=="建筑控制线","Unrelated control line rewritten");
             }
+            Assert(Row("用地红线", "东侧道路红线", "红线").Fields[1].SuggestedValue==null,
+                "A shared native name overrode an explicit road redline");
         });
         check("net_land_carrier_is_not_reclassified_as_control_line",()=>{
             var row=Row(); row.Slot="规划净用地"; row.Fields=new[]{new FieldCheck {PropertySet="Pset_规划净用地信息属性集",Property="名称",Value="用地红线",State="有效",RawType="Text"}};

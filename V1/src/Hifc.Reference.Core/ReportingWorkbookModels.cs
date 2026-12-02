@@ -40,6 +40,8 @@ namespace Hifc.Reference
         public string Kind { get; set; }
         public string BuildingName { get; set; }
         public bool AmbiguousBuilding { get; set; }
+        internal bool RequiresBuildingAreaReview { get; set; }
+        internal bool HasFootprintColumn { get; set; }
         public ReportingWorkbookItem[] Items { get; set; } = new ReportingWorkbookItem[0];
         public string[] Issues { get; set; } = new string[0];
         public string Title => SheetName + " · " + Kind + (string.IsNullOrWhiteSpace(BuildingName) ? "" : " · " + BuildingName);
@@ -100,11 +102,16 @@ namespace Hifc.Reference
         public ReportingWorkbookReference[] References { get; set; } = new ReportingWorkbookReference[0];
         public ReportingWorkbookFile[] SourceFiles { get; set; } = new ReportingWorkbookFile[0];
         public string[] Issues { get; set; } = new string[0];
+        internal string[] AreaReviewIssues { get; set; } = new string[0];
+        internal ReportingWorkbookReference[] AreaReviewReferences { get; set; } = new ReportingWorkbookReference[0];
+        internal ReportingWorkbookItem FootprintSelection { get; set; }
+        internal string[] CurrentFootprintLevelIds { get; set; } = new string[0];
     }
     public sealed class ReportingWorkbookDecision
     {
         public string TableId { get; set; }
         public string TargetBuildingUniqueId { get; set; }
+        public string BaseLevelUniqueId { get; set; }
         public ReportingWorkbookChange[] Changes { get; set; } = new ReportingWorkbookChange[0];
         public ReportingWorkbookReference[] References { get; set; } = new ReportingWorkbookReference[0];
         public ReportingWorkbookFile[] SourceFiles { get; set; } = new ReportingWorkbookFile[0];

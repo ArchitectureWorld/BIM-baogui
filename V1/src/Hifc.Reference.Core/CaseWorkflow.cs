@@ -55,6 +55,8 @@ namespace Hifc.Reference
         public const string BaselineHash = "2118bcea847210f562a6b40d286fae71517db9b087639f0025f658cf31e700e2";
         private static readonly ReferenceCatalog Catalog = ReferenceCatalog.FromEmbeddedBaseline();
         private static readonly Dictionary<string, object>[] Models = Load();
+        private static readonly string[] AdditionalBuildingSlabSlots =
+            { "架空", "阳台", "楼顶间", "空调板", "飘窗", "其它构件" };
         private static Dictionary<string, object>[] Load()
         {
             using (var stream = typeof(CaseWorkflow).Assembly.GetManifestResourceStream("Hifc.Reference.SuccessCase.json"))
@@ -100,6 +102,18 @@ namespace Hifc.Reference
                     EmptyAllowed=properties.Select(p=>p.Property).ToArray(), Required=false, ReferenceSupplement=true,
                     Sources=new[]{"参考软件工规 config_backup1.tsv；载体约定：Revit 面积（Area），按实际适用"} });
             }
+            if (kind == "单体建筑")
+                foreach (var slot in AdditionalBuildingSlabSlots.Where(s => rules.All(r => r.Slot != s)))
+                {
+                    var properties = CaseExportPolicy.Properties("IfcSlab", slot, false)
+                        .Where(p => !p.NativeGroup && p.Binding == "实例").ToArray();
+                    if (properties.Length == 0) continue;
+                    rules.Add(new CaseRule {
+                        Slot = slot, Binding = "实例", Entities = new[] { "IfcSlab" }, Properties = properties,
+                        EmptyAllowed = properties.Select(p => p.Property).ToArray(), ReferenceSupplement = true,
+                        Sources = new[] { "H-IFC 工规属性集，适用载体为楼板，类目由人工确认" }
+                    });
+                }
             var technical=rules.SingleOrDefault(r=>r.Slot=="建筑技术");
             if(technical!=null)
             {
@@ -194,9 +208,16 @@ namespace Hifc.Reference
                     candidates.Add(new ClassificationCandidate { Slot=suggested, CanPrepare=false, RequiresReview=true,
                         Evidence="模型载体候选："+row.Name+"；请确认业务范围；楼板、道路或用地红线名称本身不等于报规分类" });
             }
-            return candidates.GroupBy(c => c.Slot).Select(g => new ClassificationCandidate { Slot = g.Key,
-                Evidence = string.Join("；", g.Select(c => c.Evidence).Distinct()), RequiresReview = g.Any(c => c.RequiresReview),
-                CanPrepare = g.Any(c => c.CanPrepare) && !g.Any(c => c.RequiresReview) }).OrderBy(c => c.Slot, StringComparer.Ordinal).ToArray();
+            return candidates.GroupBy(c => c.Slot).Select(g => {
+                var manualOnly = AdditionalBuildingSlabSlots.Contains(g.Key) && rules.Any(r => r.Slot == g.Key && r.ReferenceSupplement);
+                var requiresReview = manualOnly || g.Any(c => c.RequiresReview);
+                return new ClassificationCandidate {
+                    Slot = g.Key,
+                    Evidence = string.Join("；", g.Select(c => c.Evidence).Distinct()) + (manualOnly ? "；请人工确认所属楼板类目" : ""),
+                    RequiresReview = requiresReview,
+                    CanPrepare = !requiresReview && g.Any(c => c.CanPrepare)
+                };
+            }).OrderBy(c => c.Slot, StringComparer.Ordinal).ToArray();
         }
         public static ModelDetection Detect(ModelElementCheck[] rows)
         {

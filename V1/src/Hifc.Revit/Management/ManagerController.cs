@@ -200,13 +200,14 @@ namespace Hifc.Revit.Management
                 if (scan.Complete)
                 {
                     var result = scan.Snapshot(document); StopScan(ui);
-                    if (importWorkbookAfterScan || Window.PendingWorkbooks.Any(d => d.Changes.Any(c => c.PropertySet == Hifc.Reference.FloorAreaPolicy.FloorSet && c.Property == "楼层面积")))
+                    if (importWorkbookAfterScan || Window.PendingWorkbooks.Any(d => d.Changes.Any(c =>
+                        c.PropertySet == Hifc.Reference.FloorAreaPolicy.FloorSet && (c.Property == "楼层面积" || c.Property == "建筑基底"))))
                         CaseModelReader.ReadWorkbookLevelFields(document, result);
                     snapshot = result; Window.Accept(result);
                     EditPreview batchPreview = null;
                     if (result.Stage == "报规" && Hifc.Reference.CaseWorkflow.ForModel(result.Stage, result.ModelKind,result.Planning?.RuleProfileId).Length > 0)
                     {
-                        try { batchPreview = CaseEdits.PreviewBatch(document, snapshot, Window.DraftRequests); }
+                        try { batchPreview = CaseEdits.PreviewWorkbookBatch(document, snapshot, Window.DraftRequests, Window.PendingWorkbooks); }
                         catch (Exception ex) { batchPreview = CaseEdits.Preview(document, snapshot); Window.SetStatus("暂存修改需重新确认：" + ex.Message, true); }
                         previewEpoch = epoch; Window.ShowPreview(batchPreview);
                     }
@@ -247,12 +248,14 @@ namespace Hifc.Revit.Management
             RequireCurrent();
             if (epoch != previewEpoch || preview.ScanId != snapshot.ScanId) throw new InvalidOperationException("预览后模型已变化，请重新生成预览。");
             var requests = Window.DraftRequests;
+            if (Window.PendingWorkbooks.Any(d => !string.IsNullOrEmpty(d.BaseLevelUniqueId)))
+                preview = CaseEdits.PreviewWorkbookBatch(document, snapshot, requests, Window.PendingWorkbooks);
             CaseEdits.ApplyWithWorkbook(document, preview,Window.PendingWorkbooks); Window.RecordCommitted(preview, requests);Window.WorkbookCommitted(); Window.InvalidatePreview("修改已写入并回读验证，开始全面复检。"); StartScan(ui);
         });
         public void Write(EditRequest[] requests) => Queue(ui => {
             RequireCurrent();
             EditPreview combined;
-            try { combined = CaseEdits.PreviewBatch(document, snapshot, requests); }
+            try { combined = CaseEdits.PreviewWorkbookBatch(document, snapshot, requests, Window.PendingWorkbooks); }
             catch (Exception ex) { Window.SetStatus("无法写入，修改已保留：" + ex.Message, true); return; }
             if (combined.Changes.Length == 0 && Window.PendingWorkbooks.Length==0) { Window.SetStatus("当前没有需要写入的变更。"); return; }
             Window.ShowPreview(combined); Window.SetBusy(true, "正在写入 Revit 并回读验证…");

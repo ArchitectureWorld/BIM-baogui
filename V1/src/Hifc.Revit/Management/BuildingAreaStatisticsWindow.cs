@@ -81,7 +81,7 @@ namespace Hifc.Revit.Management
             Grid.SetRow(summary, 1); root.Children.Add(summary); Grid.SetRow(source, 2); root.Children.Add(source);
 
             AddFloorColumns(FloorGrid, true); AddFloorColumns(TotalGrid, false);
-            FloorGrid.RowHeight = double.NaN; FloorGrid.MinRowHeight = 38;
+            FloorGrid.RowHeight = double.NaN; FloorGrid.MinRowHeight = 38; FloorGrid.ColumnHeaderHeight = 54;
             TotalGrid.HeadersVisibility = DataGridHeadersVisibility.None; TotalGrid.Height = 65;
             TotalGrid.FontWeight = FontWeights.SemiBold; TotalGrid.Background = LiquidGlassTheme.Color("#E3EEF9");
             TotalGrid.RowBackground = LiquidGlassTheme.Color("#E3EEF9"); TotalGrid.BorderBrush = LiquidGlassTheme.Color("#78A6D8");
@@ -90,16 +90,23 @@ namespace Hifc.Revit.Management
             // Same fixed widths and synchronized offsets keep the pinned total under its column.
             FloorGrid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((s, e) => SyncScroll(TotalGrid, e)));
             TotalGrid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((s, e) => SyncScroll(FloorGrid, e)));
-            var floors = new DockPanel(); DockPanel.SetDock(TotalGrid, Dock.Bottom); floors.Children.Add(TotalGrid); floors.Children.Add(FloorGrid);
             AddComponentColumns(ComponentGrid); AddComponentColumns(PendingGrid);
             TextColumn(ComparisonGrid, "项目属性", "Name", 200);
             NumberColumn(ComparisonGrid, "属性填写值 m²", "AttributeValue"); NumberColumn(ComparisonGrid, "统计值 m²", "CalculatedValue", attributeOnlyAware: true);
             NumberColumn(ComparisonGrid, "差值 m²", "Difference", true, attributeOnlyAware: true); NumberColumn(ComparisonGrid, "差异 %", "DifferencePercent", true, true, true);
             TextColumn(ComparisonGrid, "说明", "Notes", 450);
+            ComparisonGrid.MaxHeight = 132;
+            var floorTotals = new StackPanel();
+            floorTotals.Children.Add(TotalGrid);
+            floorTotals.Children.Add(new TextBlock { Text = "项目属性对照", FontWeight = FontWeights.SemiBold, Margin = new Thickness(7, 10, 0, 5) });
+            floorTotals.Children.Add(ComparisonGrid);
+            var floors = new DockPanel();
+            DockPanel.SetDock(floorTotals, Dock.Bottom);
+            floors.Children.Add(floorTotals);
+            floors.Children.Add(FloorGrid);
             DetailTabs.Items.Add(new TabItem { Header = "楼层与功能面积", Content = floors });
             DetailTabs.Items.Add(new TabItem { Header = "构件明细", Content = ComponentGrid });
             DetailTabs.Items.Add(new TabItem { Header = "待完善项目", Content = PendingGrid });
-            DetailTabs.Items.Add(new TabItem { Header = "项目属性对照", Content = ComparisonGrid });
             Grid.SetRow(DetailTabs, 3); root.Children.Add(DetailTabs);
             var fullDetails = new StackPanel(); fullDetails.Children.Add(descriptions); fullDetails.Children.Add(SelectionDetails);
             var rules = new Expander { Header = "统计范围、计算口径与选中行完整备注", Content = fullDetails, Margin = new Thickness(0, 10, 0, 0) };
@@ -109,9 +116,8 @@ namespace Hifc.Revit.Management
 
             DocumentSelector.SelectionChanged += (s, e) => { if (!loading) { ClearReport(); busy = false; RequestRefresh(); } };
             RefreshButton.Click += (s, e) => RequestRefresh(); LocateButton.Click += (s, e) => RequestLocate(); ExportButton.Click += (s, e) => RequestExport();
-            foreach (var grid in new[] { FloorGrid, TotalGrid, ComponentGrid, PendingGrid })
+            foreach (var grid in new[] { FloorGrid, TotalGrid, ComparisonGrid, ComponentGrid, PendingGrid })
                 grid.SelectionChanged += (s, e) => { if (!loading && grid.SelectedItems.Count > 0) { selectedGrid = grid; DescribeSelection(); UpdateActions(); } };
-            ComparisonGrid.SelectionChanged += (s, e) => { if (!loading) DescribeSelection(ComparisonGrid); };
             DetailTabs.SelectionChanged += (s, e) => {
                 if (e.Source != DetailTabs) return;
                 selectedGrid = DetailTabs.SelectedIndex == 0 ? (TotalGrid.SelectedItems.Count > 0 ? TotalGrid : FloorGrid)
@@ -154,9 +160,10 @@ namespace Hifc.Revit.Management
             textStyle.Setters.Add(new Setter(ToolTipService.ToolTipProperty, new Binding(property)));
             grid.Columns.Add(new DataGridTextColumn { Header = title, Width = width, Binding = new Binding(property) { Converter = new DisplayValue("0.00", property == "Notes" ? "—" : "待补") }, ElementStyle = textStyle });
         }
-        static void NumberColumn(DataGrid grid, string title, string property, bool signed = false, bool percent = false, bool attributeOnlyAware = false)
+        static void NumberColumn(DataGrid grid, string title, string property, bool signed = false, bool percent = false,
+            bool attributeOnlyAware = false, double? width = null)
         {
-            TextColumn(grid, title, property, percent ? 68 : 88);
+            TextColumn(grid, title, property, width ?? (percent ? 68 : 88));
             var converter = new DisplayValue(signed ? "+0.00;-0.00;0.00" : "0.00");
             BindingBase binding = new Binding(property) { Converter = converter };
             if (attributeOnlyAware) {
@@ -167,20 +174,33 @@ namespace Hifc.Revit.Management
         }
         static void AddAmounts(DataGrid grid)
         {
-            NumberColumn(grid, "申报投影 m²", "DeclaredProjectionArea"); NumberColumn(grid, "实际几何 m²", "GeometricArea");
+            NumberColumn(grid, "申报投影 m²", "DeclaredProjectionArea");
+            NumberColumn(grid, "实际几何 (m²)\n(实际投影面积)", "GeometricArea");
+            grid.Columns[grid.Columns.Count - 1].Width = 96;
             NumberColumn(grid, "计算面积 m²", "CalculatedArea"); NumberColumn(grid, "计容面积 m²", "FloorRatioArea");
             NumberColumn(grid, "不计容 m²", "NonFloorRatioArea"); NumberColumn(grid, "几何差值 m²", "DifferenceArea", true);
             NumberColumn(grid, "差异 %", "DifferencePercent", true, true);
         }
         static void AddFloorColumns(DataGrid grid, bool wrapFunctions)
         {
-            TextColumn(grid, "楼层", "Name", 60); NumberColumn(grid, "层高 m", "HeightM"); grid.Columns[1].Width = 58;
-            TextColumn(grid, "使用性质及计算面积", "FunctionSummary", 208, wrapFunctions);
+            TextColumn(grid, "楼层", "Name", 56);
+            TextColumn(grid, "基底", "FootprintDisplay", 104);
+            NumberColumn(grid, "层高 m", "HeightM", width: 50);
+            TextColumn(grid, "使用性质及计算面积", "FunctionSummary", 130, wrapFunctions);
             if (!wrapFunctions) {
-                ((DataGridTextColumn)grid.Columns[1]).Binding = new Binding { Source = "—" };
                 ((DataGridTextColumn)grid.Columns[2]).Binding = new Binding { Source = "—" };
+                ((DataGridTextColumn)grid.Columns[3]).Binding = new Binding { Source = "—" };
             }
-            AddAmounts(grid); TextColumn(grid, "备注", "Notes", 140);
+            NumberColumn(grid, "申报投影 m²", "DeclaredProjectionArea", width: 76);
+            NumberColumn(grid, "实际几何投影 m²", "GeometricArea", width: 84);
+            NumberColumn(grid, "投影差值 m²", "DifferenceArea", signed: true, width: 72);
+            NumberColumn(grid, "投影差值百分比 %", "DifferencePercent", signed: true, percent: true, width: 76);
+            TextColumn(grid, "申报计算面积 m²", "DeclaredBuildingAreaCell", 84);
+            NumberColumn(grid, "实际计算面积 m²", "CalculatedArea", width: 84);
+            NumberColumn(grid, "计算面积差值 m²", "BuildingAreaDifference", signed: true, width: 76);
+            NumberColumn(grid, "计算面积差值百分比 %", "BuildingAreaDifferencePercent", signed: true, percent: true, width: 76);
+            NumberColumn(grid, "计容面积 m²", "FloorRatioArea", width: 76);
+            NumberColumn(grid, "不计容面积 m²", "NonFloorRatioArea", width: 76);
         }
         static void AddComponentColumns(DataGrid grid)
         {
@@ -273,11 +293,11 @@ namespace Hifc.Revit.Management
             return new int[0];
         }
         bool MatchesDocument => CurrentReport != null && string.Equals(CurrentReport.DocumentKey, SelectedDocumentKey, StringComparison.Ordinal);
-        void DescribeSelection(DataGrid grid = null)
+        void DescribeSelection()
         {
-            grid = grid ?? selectedGrid;
+            var grid = selectedGrid;
             SelectionDetails.Text = grid == null ? "" : string.Join("\n\n", grid.SelectedItems.Cast<object>().Select(item => {
-                if (item is BuildingAreaFloor floor) return floor.Name + "\n" + floor.FunctionSummary + "\n备注：" + (string.IsNullOrWhiteSpace(floor.Notes) ? "—" : floor.Notes);
+                if (item is BuildingAreaFloor floor) return floor.Name + (floor.IsTotal ? "" : "\n基底：" + floor.FootprintDisplay) + "\n" + floor.FunctionSummary + "\n备注：" + (string.IsNullOrWhiteSpace(floor.Notes) ? "—" : floor.Notes);
                 if (item is BuildingAreaComponent component) return component.Name + "（" + component.ElementId + "）\n" + component.LevelName + " · " + component.Function + "\n状态：" + component.Status + "\n备注：" + (string.IsNullOrWhiteSpace(component.Notes) ? "—" : component.Notes);
                 if (item is BuildingAreaComparison comparison) return comparison.Name + "\n说明：" + (string.IsNullOrWhiteSpace(comparison.Notes) ? "—" : comparison.Notes);
                 return "";

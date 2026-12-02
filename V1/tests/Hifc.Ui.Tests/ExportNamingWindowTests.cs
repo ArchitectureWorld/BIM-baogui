@@ -29,8 +29,56 @@ internal static class ExportNamingWindowTests
     static string PathResult(Window w)=>(string)w.GetType().GetProperty("ConfirmedPath",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(w);
     static void Click(Window w,string name)=>Find<Button>(w,name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     static void OnShown(Window w,Action action)=>w.Loaded+=(s,e)=>w.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,action);
+    static Window CreateWithPreferences(string storage,string modelKey,string kind,string directory,DateTime date)
+    {
+        var assembly=typeof(Program).Assembly;
+        var store=assembly.GetType("Hifc.Revit.Management.ExportDestinationStore");
+        Assert(store!=null,"Export destinations are not persisted");
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
+        var preferences=Activator.CreateInstance(store,flags,null,new object[]{storage,modelKey,kind},null);
+        var type=assembly.GetType("Hifc.Revit.Management.ExportNamingWindow");
+        return (Window)Activator.CreateInstance(type,flags,null,new object[]
+            {"","3D_自动项目-综合楼","报规",kind,new Func<DateTime>(()=>date),directory,preferences},null);
+    }
+
     public static void Run(Action<string,Action> check,string output)
     {
+        check("export_names_reopen_remembers_confirmed_fields_and_isolates_other_models_and_kinds",()=>{
+            var storage=Path.Combine(output,"export-preferences");
+            var customFolder=Directory.CreateDirectory(Path.Combine(output,"export-preferred-folder")).FullName;
+            var first=CreateWithPreferences(storage,"model-a","单体建筑",output,new DateTime(2026,11,27));
+            Exception failure=null;
+            OnShown(first,()=>{
+                try {
+                    Find<TextBox>(first,"ProjectNameInput").Text="正式项目_二期";
+                    Find<TextBox>(first,"BuildingNameInput").Text="办公楼";
+                    Find<TextBox>(first,"DirectoryInput").Text=customFolder;
+                    Click(first,"ConfirmNamesButton");
+                    if(PathResult(first)==null)throw new InvalidOperationException("Could not confirm preferences");
+                } catch(Exception ex){failure=ex;first.Close();}
+            });
+            Assert(first.ShowDialog()==true&&failure==null,"First confirmation failed: "+failure);
+            const string next="OUT_办公楼_正式项目_二期_报规_20261128";
+            File.WriteAllText(Path.Combine(customFolder,next+"_V7.ifc"),"preserve");
+            var reopened=CreateWithPreferences(storage,"model-a","单体建筑",output,new DateTime(2026,11,28));
+            try {
+                Assert(Find<TextBox>(reopened,"ProjectNameInput").Text=="正式项目_二期","Confirmed project name was lost");
+                Assert(Find<TextBox>(reopened,"BuildingNameInput").Text=="办公楼","Confirmed building name was lost");
+                Assert(Find<TextBox>(reopened,"DirectoryInput").Text==customFolder,"Confirmed directory was lost");
+                Assert(Find<TextBlock>(reopened,"FilenamePreview").Text==next+"_V8.ifc","Date and version were not refreshed");
+                Find<TextBox>(reopened,"ProjectNameInput").Text="取消编辑";
+            }finally{reopened.Close();}
+            var afterCancel=CreateWithPreferences(storage,"model-a","单体建筑",output,new DateTime(2026,11,28));
+            try{Assert(Find<TextBox>(afterCancel,"ProjectNameInput").Text=="正式项目_二期","Closing without confirmation overwrote preferences");}
+            finally{afterCancel.Close();}
+            foreach(var scope in new[]{new[]{"model-b","单体建筑"},new[]{"model-a","总图"}})
+            {
+                var other=CreateWithPreferences(storage,scope[0],scope[1],output,new DateTime(2026,11,28));
+                try{Assert(Find<TextBox>(other,"ProjectNameInput").Text!="正式项目_二期"&&
+                    Find<TextBox>(other,"DirectoryInput").Text==output,"Preferences leaked across export scopes");}
+                finally{other.Close();}
+            }
+        });
         check("export_names_edit_project_and_building_in_actual_controls",()=>{
             var w=Create("3D_歇马镇中心学校-综合楼","单体建筑",output);
             try {

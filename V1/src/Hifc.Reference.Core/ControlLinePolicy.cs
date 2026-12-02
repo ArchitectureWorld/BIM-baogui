@@ -7,8 +7,20 @@ namespace Hifc.Reference
     {
         public const string PropertySet = "Pset_规划控制线信息属性集";
         public const string NetLandLabel = "净用地控制红线";
+        public const string TotalLandType = "总用地控制红线";
         static bool NetLandName(string value) => new[] { "用地红线", "净用地规划控制红线", NetLandLabel }
             .Contains(value?.Trim(), StringComparer.Ordinal);
+        static bool LandControlName(string value) => NetLandName(value) || value?.Trim() == TotalLandType ||
+            value?.Trim() == "总用地红线";
+        static bool IsLandControlLine(string name, string elementName, string typeName)
+            => string.IsNullOrWhiteSpace(name) ? LandControlName(elementName) || LandControlName(typeName) : LandControlName(name);
+
+        public static string TypeForExport(string value, string name, string elementName, string typeName)
+            => value?.Trim() == "红线" && IsLandControlLine(name, elementName, typeName) ? TotalLandType : value;
+
+        internal static bool IsLegacyTypeCorrection(FieldCheck field) => field?.PropertySet == PropertySet &&
+            field.Property == "红线类型" && field.Value?.Trim() == "红线" && field.RequiredValue == TotalLandType &&
+            field.SuggestedValue == TotalLandType && (field.State == "有效" || field.State == "值非法");
 
         // A net-land name is evidence only after the carrier has been assigned
         // the planning-control property group. Do not reclassify net-land slabs
@@ -17,26 +29,37 @@ namespace Hifc.Reference
         {
             var fields = row.Fields.Where(f => f.PropertySet == PropertySet &&
                 (f.Property == "名称" || f.Property == "红线类型")).ToArray();
-            if (fields.Length == 0 || !(NetLandName(row.Name) || NetLandName(row.TypeName) ||
-                fields.Any(f => NetLandName(f.Value) || f.RequiredValue == NetLandLabel))) return;
+            if (fields.Length == 0) return;
+            var name = fields.FirstOrDefault(field => field.Property == "名称");
+            var landControl = name?.State != "有歧义" && IsLandControlLine(name?.Value, row.Name, row.TypeName);
             foreach (var field in fields)
             {
                 if (PlatformRules.IsActive(field.RuleProfileId))
                 {
-                    // The name describes the carrier; the line type is a platform enum.
-                    // Preserve written values and let required/enum validation decide validity.
+                    if (!landControl) continue;
                     field.RequiredValue = null;
                     field.AllowedEmpty = !PlatformRules.RequiredFields(PropertySet).Contains(field.Property);
                     field.SuggestedValue = null;
                     field.SuggestionReason = null;
-                    if (!string.IsNullOrWhiteSpace(field.Value) ||
-                        !(field.State == "缺参数" || field.State == "未填写")) continue;
-                    field.SuggestedValue = field.Property == "名称" ? NetLandLabel : "红线";
-                    field.SuggestionReason = field.Property == "名称"
-                        ? "已确认净用地控制红线载体的名称，可人工调整"
-                        : "净用地控制红线的类型采用平台“红线”选项，可人工调整";
+                    var missing = string.IsNullOrWhiteSpace(field.Value) && (field.State == "缺参数" || field.State == "未填写");
+                    if (field.Property == "名称" && missing)
+                    {
+                        field.SuggestedValue = row.Name?.Trim() == TotalLandType ? TotalLandType : NetLandLabel;
+                        field.SuggestionReason = "已确认用地控制红线载体的名称，可人工调整";
+                    }
+                    if (field.Property != "红线类型") continue;
+                    var legacy = field.Value?.Trim() == "红线" && (field.State == "有效" || field.State == "值非法");
+                    if (missing || legacy || field.Value == TotalLandType) field.RequiredValue = TotalLandType;
+                    if (missing || legacy)
+                    {
+                        field.SuggestedValue = TotalLandType;
+                        field.SuggestionReason = legacy ? "旧类型“红线”按当前口径修正为“总用地控制红线”"
+                            : "已确认用地控制红线采用“总用地控制红线”类型";
+                    }
                     continue;
                 }
+                if (!(NetLandName(row.Name) || NetLandName(row.TypeName) ||
+                    fields.Any(f => NetLandName(f.Value) || f.RequiredValue == NetLandLabel))) continue;
                 field.RequiredValue = NetLandLabel;
                 field.AllowedEmpty = false;
                 if (!field.RequiresRuleWrite || !(field.State == "缺参数" || field.State == "未填写" ||

@@ -16,11 +16,13 @@ namespace Hifc.Reference
             if (report == null) throw new ArgumentNullException(nameof(report));
             if (!string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("统计文件应使用 .xlsx 扩展名。", nameof(path));
-            var floorRows = report.Floors.Concat(new[] { report.Total }).Select(f => new object[] {
+            var floors = report.Floors.Concat(new[] { report.Total }).ToArray();
+            var floorRows = floors.Select(f => new object[] {
                 f.Name, f.IsTotal ? (object)"—" : f.ElevationM, f.IsTotal ? (object)"—" : f.HeightM,
-                f.IsTotal ? "—" : f.FunctionSummary, f.DeclaredProjectionArea, f.GeometricArea,
-                f.CalculatedArea, f.FloorRatioArea, f.NonFloorRatioArea, f.DifferenceArea, f.DifferencePercent,
-                f.ExceedsTolerance ? "超过 " + report.TolerancePercent + "%" : "", f.IsTotal ? "—" : f.SourceLevels, f.Notes ?? ""
+                f.FootprintMark, f.BuildingFootprint == true ? (object)f.FootprintArea : "—",
+                f.IsTotal ? "—" : f.FunctionSummary, f.DeclaredProjectionArea, f.GeometricArea, f.DifferenceArea, f.DifferencePercent,
+                f.DeclaredBuildingAreaCell, f.CalculatedArea, f.BuildingAreaDifference, f.BuildingAreaDifferencePercent, f.FloorRatioArea, f.NonFloorRatioArea,
+                f.ExceedsTolerance ? "超过 " + report.TolerancePercent + "%" : "", f.IsTotal ? "—" : f.SourceLevels
             }).ToArray();
             var componentHeaders = new[] { "构件ID", "唯一ID", "名称", "类目", "属性集", "来源标高", "标高(m)", "公建大类", "使用性质",
                 "填报投影面积(㎡)", "实际几何面积(㎡)", "计算系数", "计容系数", "计算面积(㎡)", "计容面积(㎡)", "不计容面积(㎡)",
@@ -35,9 +37,12 @@ namespace Hifc.Reference
                 new object[] { "数据完整性", report.Complete ? "完整" : "包含待补或待核对项" }
             };
             notes.AddRange(report.Notes.Select(n => new object[] { "备注", n }));
+            notes.AddRange(floors.Where(f => !string.IsNullOrWhiteSpace(f.Notes)).Select(f => new object[] { f.Name, f.Notes }));
             var sheets = new[] {
-                Tuple.Create("分层汇总", Sheet(new[] { "楼层", "标高(m)", "层高(m)", "使用性质及计算面积(㎡)", "填报投影面积(㎡)", "实际几何面积(㎡)",
-                    "计算面积(㎡)", "计容面积(㎡)", "不计容面积(㎡)", "差额(㎡)", "差异率(%)", "超过阈值", "来源标高", "备注" }, floorRows,
+                Tuple.Create("分层汇总", Sheet(new[] { "楼层", "标高(m)", "层高(m)", "基底", "基底面积(㎡)", "使用性质及计算面积(㎡)",
+                    "申报投影(㎡)", "实际几何投影(㎡)", "投影差值(㎡)", "投影差值百分比(%)",
+                    "申报计算面积(㎡)", "实际计算面积(㎡)", "计算面积差值(㎡)", "计算面积差值百分比(%)",
+                    "计容面积(㎡)", "不计容面积(㎡)", "超过阈值", "来源标高" }, floorRows,
                     report.Floors.Select(f => f.ExceedsTolerance).Concat(new[] { report.Total.ExceedsTolerance }).ToArray())),
                 Tuple.Create("构件明细", Sheet(componentHeaders, report.Components.Select(Component).ToArray(), report.Components.Select(c => c.ExceedsTolerance).ToArray())),
                 Tuple.Create("待完善构件", Sheet(componentHeaders, report.Pending.Select(Component).ToArray())),

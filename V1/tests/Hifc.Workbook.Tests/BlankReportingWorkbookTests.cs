@@ -47,6 +47,8 @@ internal static class BlankReportingWorkbookTests
             var path = Destination("model-filled");
             WriteForModel(path, "单体建筑", "综合楼", new[] { "一层", "一层 容积率0" });
             Fill(path, "建筑面积", "", "82.75");
+            Fill(path, "计容面积", "", "60.50");
+            Fill(path, "不计容面积", "", "22.25");
             Fill(path, "楼层面积", "一层", "60.50");
             Fill(path, "楼层面积", "一层 容积率0", "22.25");
             var auxiliary = new ModelElementCheck {
@@ -137,7 +139,9 @@ internal static class BlankReportingWorkbookTests
             foreach (var part in zip.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/", StringComparison.Ordinal)))
             {
                 var sheet = XDocument.Load(part.Open());
-                var rows = sheet.Descendants(Main + "row").Where(r => (int)r.Attribute("r") >= 6).ToArray();
+                var header=sheet.Descendants(Main+"row").FirstOrDefault(r=>r.Elements(Main+"c").Any(c=>c.Value=="属性名称")&&r.Elements(Main+"c").Any(c=>c.Value=="值"));
+                if(header==null)continue;
+                var rows = sheet.Descendants(Main + "row").Where(r => (int)r.Attribute("r") > (int)header.Attribute("r")).ToArray();
                 Program.Assert(rows.Length > 0, "No editable fields exported");
                 foreach (var row in rows)
                 {

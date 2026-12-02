@@ -82,6 +82,7 @@ namespace Hifc.Revit.Management
             restoring=true;try{Draft=new SelectionDraft(result.Snapshot);ObjectGrid.ItemsSource=result.Snapshot.Elements;SlotSelector.ItemsSource=result.Slots;SlotSelector.SelectedItem=null;FieldGrid.ItemsSource=null;}finally{restoring=false;}
             Draft.Changed+=UpdateButtons;stale=false;SetBusy(false);summary.Text="读取 "+result.SelectedCount+" 个 · 可处理 "+result.Snapshot.Elements.Length+" 个";
             details.Text=string.Join("\n",result.Excluded)+(result.Slots.Length==0?"\n所选构件没有共同的业务类目，请按载体分批选择。":"\n业务值只写入上方列出的实例；共享类型属性仅查看。");
+            if(result.Slots.Contains("阳台"))details.Text+="\n露台请选择“阳台”，然后将“是否为露台”设为“是”。";
             SetStatus("选择业务类目后自动读取和补齐属性，已有值也可直接修改。");UpdateButtons();
         }
         internal void ShowClassification(string slot,EditPreview preview,ManualWrite[] history)
@@ -89,6 +90,10 @@ namespace Hifc.Revit.Management
             Draft.SetClassification(slot,preview.ProposedElements);Draft.UpdateHistory(history);FieldGrid.ItemsSource=Draft.Fields;
             restoring=true;SlotSelector.SelectedItem=slot;restoring=false;stale=false;SetBusy(false);
             details.Text="将处理 "+Draft.Snapshot.Elements.Length+" 个实例；清理旧类目专属值 "+preview.Changes.Count(c=>c.Action=="清空")+" 项，补充参数 "+preview.Changes.Count(c=>c.Action=="新增参数")+" 项。";
+            var typeChanges = preview.Changes.Where(c => c.TypeChange != null).ToArray();
+            if (typeChanges.Length > 0)
+                details.Text += "\n将切换 " + typeChanges.Length + " 块楼板的类型：" + string.Join("、", typeChanges.Select(c => c.NewValue).Distinct());
+            if (preview.Notices.Length > 0) details.Text += "\n" + string.Join("\n", preview.Notices);
             var migrations=preview.Changes.Where(c=>c.Action=="迁移布尔").ToArray();
             if(migrations.Length>0)details.Text+="\n是否参数将统一为原生复选框："+string.Join("；",migrations.Select(c=>c.Source+" / "+c.Detail));
             SetStatus(preview.Conflicts.Length>0?string.Join("；",preview.Conflicts):"自动值按每个构件分别计算；“多个值”仅为显示提示。",preview.Conflicts.Length>0);UpdateButtons();

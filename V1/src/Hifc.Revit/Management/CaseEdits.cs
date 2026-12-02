@@ -19,9 +19,12 @@ namespace Hifc.Revit.Management
         private static string Fingerprint(Document doc, IEnumerable<EditChange> changes) => Evidence.Hash(PlatformContext.ProfileId(doc) + "|" + Evidence.Json(changes.Select(c => {
             var owner = Owner(doc, c);
             return new { owner.UniqueId, owner.Name, type = owner.GetTypeId().IntegerValue, c.Source,
-                reads = RevitMappingService.ReadOwner(owner, c.Source, owner is ElementType ? "type" : "instance").ToArray() };
+                reads = RevitMappingService.ReadOwner(owner, c.Source, owner is ElementType ? "type" : "instance").ToArray(),
+                typePlan = c.TypeChange == null ? null : StiltFloorType.Fingerprint(doc, (Floor)owner, c.TypeChange) };
         }).ToArray()) + "|" + Evidence.Json(changes.Where(c=>BooleanParameterService.IsSource(doc,c.Source)).GroupBy(c=>c.Source)
-            .Select(g=>new {Migration=BooleanParameterService.Inspect(doc,g.Key),Alias=BooleanAliasService.Inspect(doc,g.Key,g.Select(c=>Owner(doc,c)).GroupBy(e=>e.Id.IntegerValue).Select(x=>x.First()).ToArray())}).ToArray()));
+            .Select(g=>new {Migration=BooleanParameterService.Inspect(doc,g.Key),Alias=BooleanAliasService.Inspect(doc,g.Key,g.Select(c=>Owner(doc,c)).GroupBy(e=>e.Id.IntegerValue).Select(x=>x.First()).ToArray())}).ToArray())
+            + "|" + Evidence.Json(changes.Where(c => c.Action == StiltInstanceParameters.HideAction).Select(c =>
+                StiltInstanceParameters.Fingerprint(StiltInstanceParameters.Inspect(doc, c.Source))).ToArray()));
         private static EditChange Change(Document doc, Element owner, string source, string action, string value, string reason)
         {
             var reads = RevitMappingService.ReadOwner(owner, source, owner is ElementType ? "type" : "instance").ToArray();
@@ -29,7 +32,7 @@ namespace Hifc.Revit.Management
             var affected = owner is ElementType ? new FilteredElementCollector(doc).WhereElementIsNotElementType().Count(e => e.GetTypeId() == owner.Id) : 1;
             return new EditChange { Id = owner.Id.IntegerValue, OwnerUniqueId = owner.UniqueId, Name = owner.Name, Source = source, Action = action,
                 Binding = owner is ElementType ? "类型" : "实例", OldValue = reads.Length == 0 ? "缺参数" : old?.DisplayValue ?? ReferencePolicy.ToBridgeValue(old) ?? "未填写",
-                NewValue = action == "新增参数" ? "创建参数；是否项按默认规则" : action=="迁移布尔"?"转换为复选框，保留旧值":value, ExpectedRaw = value,
+                NewValue = action == "新增参数" ? (StiltInstanceParameters.Sources.Contains(source) ? "创建参数；空值隐藏" : "创建参数；是否项按默认规则") : action=="迁移布尔"?"转换为复选框，保留旧值":value, ExpectedRaw = value,
                 Detail = reason + "；影响当前文档 " + affected + " 个实例" + (action == "新增参数" ? "；共享参数绑定覆盖该类别" : "") };
         }
         private static void ValidateCreate(Document doc, Element owner, string source)
@@ -163,6 +166,50 @@ namespace Hifc.Revit.Management
                 catch (Exception ex) { conflicts.Add(element.Id.IntegerValue + " / 清理 " + source + "：" + ex.Message); }
             }
         }
+        private static string[] AttachStiltChanges(Document doc, IEnumerable<ModelElementCheck> rows, List<EditChange> changes, List<string> conflicts)
+        {
+            var planner = new StiltFloorType.Planner(doc);
+            var desiredSlots = changes.Where(c => c.Action == "分类").ToDictionary(c => c.Id, c => c.ExpectedRaw);
+            var stiltFloors = new List<Floor>();
+            foreach (var row in rows)
+            {
+                var slot = desiredSlots.TryGetValue(row.Id, out var desired) ? desired : row.Slot;
+                if (string.IsNullOrWhiteSpace(slot) || !string.IsNullOrEmpty(row.Issue) || !string.IsNullOrEmpty(row.CoverageNote)) continue;
+                if (!(doc.GetElement(new ElementId(row.Id)) is Floor floor)) continue;
+                try
+                {
+                    var type = planner.Plan(floor, slot);
+                    if (type != null) changes.Add(new EditChange { Id = row.Id, OwnerUniqueId = row.UniqueId, Name = floor.Name,
+                        Action = "换型", Source = "Revit楼板类型", Binding = "实例", OldValue = doc.GetElement(floor.GetTypeId()).Name,
+                        NewValue = type.TargetName, ExpectedRaw = slot, TypeChange = type,
+                        Detail = "切换为同构造的楼板类型，保留实例标高和几何。" });
+                    if (slot == StiltFloorType.Slot || PlatformContext.CanonicalSlot(RevitMappingService.Slot(doc, floor), PlatformContext.ProfileId(doc)) == StiltFloorType.Slot)
+                        stiltFloors.Add(floor);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    changes.RemoveAll(c => c.OwnerUniqueId == row.UniqueId);
+                    conflicts.Add(row.Id + " / 楼板换型：" + ex.Message);
+                }
+            }
+            var notices = new List<string>();
+            if (stiltFloors.Count == 0) return notices.ToArray();
+            foreach (var source in StiltInstanceParameters.Sources)
+            {
+                var plan = StiltInstanceParameters.Inspect(doc, source);
+                if (plan.CanMigrate)
+                {
+                    var element = stiltFloors[0];
+                    changes.Add(new EditChange { Id = element.Id.IntegerValue, OwnerUniqueId = element.UniqueId, Name = element.Name,
+                        Action = StiltInstanceParameters.HideAction, Source = source, Binding = "实例", OldValue = "始终显示",
+                        NewValue = "空值隐藏", Detail = "保留共享 GUID 及 " + plan.Values.Count + " 个既有值。" });
+                }
+                else if (plan.Notice != null) notices.Add(source + "：" + plan.Notice + "，保留原定义。");
+                else if (stiltFloors.Any(f => f.GetParameters(source).Any(p => !p.IsShared || p.GUID != ReferencePolicy.SourceGuid(source))))
+                    notices.Add(source + "：来源是既有自定义参数，按原定义显示。");
+            }
+            return notices.ToArray();
+        }
         internal static EditPreview Preview(Document doc, ModelSnapshot snapshot, EditRequest request = null)
             => PreviewCore(doc, snapshot, request, null);
         private static EditPreview PreviewCore(Document doc, ModelSnapshot snapshot, EditRequest request, ModelElementCheck[] mergedRows,bool fingerprint=true)
@@ -220,10 +267,13 @@ namespace Hifc.Revit.Management
                 foreach (var field in row.Fields) AddPreparation(doc, doc.GetElement(new ElementId(field.OwnerId)), field, changes, conflicts,
                     PlanningInputs.ParentValue(row.Fields, field.PropertySet, true));
             }
+            var effectiveRows = request?.Kind == "分类" ? proposedRows.ToArray() : rows;
+            var notices = fingerprint ? AttachStiltChanges(doc, effectiveRows, changes, conflicts) : new string[0];
             var array = changes.ToArray();
             return new EditPreview { DocumentKey = snapshot.DocumentKey, ScanId = snapshot.ScanId, SnapshotHash = fingerprint?Fingerprint(doc, array):null, Changes = array,
                 AreaSyncFingerprint=request==null&&array.Length>0&&rows.Any(r=>r.Fields.Any(f=>f.FloorAreaOverride))?FloorAreaSynchronization.Fingerprint(doc):null,
-                ProposedElements = proposedRows.ToArray(), Conflicts = conflicts.Distinct().ToArray(), Request = request ?? new EditRequest { Kind = "案例补齐", Ids = rows.Select(r => r.Id).ToArray() } };
+                ProposedElements = proposedRows.ToArray(), Conflicts = conflicts.Distinct().ToArray(), Notices = notices,
+                Request = request ?? new EditRequest { Kind = "案例补齐", Ids = rows.Select(r => r.Id).ToArray() } };
         }
         private static void ValidateAssignment(ModelElementCheck row, FieldCheck field, string value, string profileId)
         {
@@ -240,13 +290,15 @@ namespace Hifc.Revit.Management
         }
         internal static EditPreview PreviewBatch(Document doc, ModelSnapshot snapshot, EditRequest[] requests)
             => PreviewBatchCore(doc, snapshot, requests, true);
+        internal static EditPreview PreviewWorkbookBatch(Document doc, ModelSnapshot snapshot, EditRequest[] requests, ReportingWorkbookDecision[] imports)
+            => PreviewBatchCore(doc, snapshot, requests, true, imports.FirstOrDefault(i => !string.IsNullOrEmpty(i.BaseLevelUniqueId))?.BaseLevelUniqueId);
         internal static EditPreview PreviewSelection(Document doc, ModelSnapshot snapshot, EditRequest[] requests)
         {
             if (snapshot?.Scope != "所选构件") throw new InvalidOperationException("请重新读取当前选择。");
             if ((requests ?? new EditRequest[0]).Any(r => r.Kind == "赋值" && r.Binding != "实例")) throw new InvalidOperationException("快捷赋属性只支持所选实例，类型属性请在 Revit 类型属性中编辑。");
             return PreviewBatchCore(doc, snapshot, requests, false);
         }
-        private static EditPreview PreviewBatchCore(Document doc, ModelSnapshot snapshot, EditRequest[] requests, bool includeAutomatic)
+        private static EditPreview PreviewBatchCore(Document doc, ModelSnapshot snapshot, EditRequest[] requests, bool includeAutomatic, string workbookBaseLevel = null)
         {
             requests = requests ?? new EditRequest[0];
             var effective = new Dictionary<int, ModelElementCheck>();
@@ -296,7 +348,20 @@ namespace Hifc.Revit.Management
                 })).ToArray())};
             if(includeAutomatic) {
                 ModelGeometry.CheckAggregation(doc,calculationSnapshot.Elements);
-                PlanningInputs.Populate(calculationSnapshot.Elements,snapshot.Planning,snapshot.Underground);
+                var underground = snapshot.Underground;
+                if (workbookBaseLevel != null)
+                {
+                    underground = new UndergroundSettings { Confirmed=underground?.Confirmed??false, GroundElevationM=underground?.GroundElevationM,
+                        LevelUniqueIds=underground?.LevelUniqueIds??new string[0], BaseLevelUniqueId=workbookBaseLevel };
+                    foreach (var level in calculationSnapshot.Elements.Where(r => r.Entity == "IfcBuildingStorey"))
+                        foreach (var field in level.Fields.Where(f => f.PropertySet == FloorAreaPolicy.FloorSet && f.Property == "建筑基底" &&
+                            (f.State == "缺参数" || f.State == "未填写") && string.IsNullOrWhiteSpace(f.Value)))
+                        {
+                            field.SuggestedValue = level.UniqueId == workbookBaseLevel ? "1" : "0";
+                            field.SuggestionReason = "信息收集表确认的建筑基底楼层";
+                        }
+                }
+                PlanningInputs.Populate(calculationSnapshot.Elements,snapshot.Planning,underground);
                 foreach(var request in requests.Where(r=>r.Kind=="赋值"&&r.PropertySet==FloorAreaPolicy.RegionSet))
                     if(request.Ids.Any(id=>calculationSnapshot.Elements.Single(r=>r.Id==id).Fields.Any(f=>f.Source==request.Source&&f.FloorAreaOverride)))
                         throw new InvalidOperationException("建筑区域面积修改与已填写的楼层面积不一致，请先统一整层总值或各区域分配后再写入。");
@@ -323,10 +388,12 @@ namespace Hifc.Revit.Management
             }
             // Quick assignment is strictly instance scoped. Preparing a business
             // class must not create or overwrite values on a shared family type.
+            var notices = AttachStiltChanges(doc, valueSnapshot.Elements, changes, conflicts);
             var array = changes.Where(c => includeAutomatic || c.Binding == "实例").ToArray();
             return new EditPreview { DocumentKey = snapshot.DocumentKey, ScanId = snapshot.ScanId, SnapshotHash = Fingerprint(doc, array),
                 AreaSyncFingerprint=automatic.AreaSyncFingerprint,
-                ProposedElements = effective.Values.ToArray(), Changes = array, Conflicts = conflicts.Distinct().ToArray(), Request = new EditRequest { Kind = "统一写入", Ids = snapshot.Elements.Select(r => r.Id).ToArray() } };
+                ProposedElements = effective.Values.ToArray(), Changes = array, Conflicts = conflicts.Distinct().ToArray(), Notices = notices,
+                Request = new EditRequest { Kind = "统一写入", Ids = snapshot.Elements.Select(r => r.Id).ToArray() } };
         }
         internal static void ValidateNetLand(Document doc,ModelElementCheck[] projectedRows=null)
         {
@@ -360,12 +427,16 @@ namespace Hifc.Revit.Management
                     using (var tx = new Transaction(doc, "按本轮完整预览补齐属性"))
                     {
                         tx.Start();
+                        StiltFloorType.Apply(doc, preview.Changes.Where(c => c.TypeChange != null));
+                        foreach (var migration in preview.Changes.Where(c => c.Action == StiltInstanceParameters.HideAction))
+                            StiltInstanceParameters.Migrate(doc, migration.Source, directory);
                         foreach(var sourceGroup in preview.Changes.Where(c=>BooleanParameterService.IsSource(doc,c.Source)).GroupBy(c=>c.Source)) {
                             BooleanParameterService.Migrate(doc,sourceGroup.Key,directory);
                             BooleanAliasService.Apply(doc,BooleanAliasService.Inspect(doc,sourceGroup.Key,sourceGroup.Select(c=>Owner(doc,c)).GroupBy(e=>e.Id.IntegerValue).Select(g=>g.First()).ToArray()),directory);
                         }
                         foreach (var change in preview.Changes)
                         {
+                            if (change.TypeChange != null || change.Action == StiltInstanceParameters.HideAction) continue;
                             var owner = Owner(doc, change);
                             if(change.Action=="迁移布尔")continue;
                             if (change.Action == "新增参数")
@@ -380,7 +451,7 @@ namespace Hifc.Revit.Management
                                 if (parameters.Count != 1 || parameters[0].IsReadOnly) throw new InvalidOperationException("写入来源有歧义或只读：" + change.Source);
                                 var parameter = parameters[0]; var raw = change.ExpectedRaw;
                                 if (change.Action == "清空") ValidateClear(doc, parameter);
-                                bool ok = change.Action == "清空" ? BooleanParameterService.IsSource(doc,change.Source) ? parameter.StorageType==StorageType.String?parameter.Set("0"):parameter.Set(0) : parameter.StorageType == StorageType.String ? parameter.Set("") : parameter.ClearValue()
+                                bool ok = change.Action == "清空" ? ClearValue(doc, parameter, change.Source)
                                     : parameter.StorageType == StorageType.String ? parameter.Set(raw) : parameter.StorageType == StorageType.Integer
                                     ? parameter.Set(int.Parse(raw, CultureInfo.InvariantCulture)) : parameter.StorageType == StorageType.Double && parameter.Set(double.Parse(raw, CultureInfo.InvariantCulture));
                                 if (!ok) throw new InvalidOperationException("参数写入失败：" + change.Source);
@@ -389,6 +460,7 @@ namespace Hifc.Revit.Management
                         doc.Regenerate();
                         foreach (var change in preview.Changes)
                         {
+                            if (change.TypeChange != null || change.Action == StiltInstanceParameters.HideAction) continue;
                             var owner = Owner(doc, change); var reads = RevitMappingService.ReadOwner(owner, change.Source, owner is ElementType ? "type" : "instance").ToArray();
                             if (reads.Length != 1) throw new InvalidOperationException("参数回读有歧义或缺失：" + change.Source);
                             if(change.Action=="迁移布尔" && owner.GetParameters(change.Source).Single().Definition.ParameterType!=ParameterType.YesNo)throw new InvalidOperationException("是否属性未转换为原生复选框："+change.Source);
@@ -396,6 +468,16 @@ namespace Hifc.Revit.Management
                                 throw new InvalidOperationException("参数回读不一致：" + change.Source);
                         }
                         ReportingWorkbookProjectStorage.SaveInTransaction(doc,imports,preview.Changes);
+                        var workbookBaseLevels = imports.Select(import => import.BaseLevelUniqueId).Where(id => !string.IsNullOrEmpty(id)).Distinct().ToArray();
+                        if (workbookBaseLevels.Length > 0)
+                        {
+                            var actual = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
+                                .Where(level => BooleanPolicy.Normalize(ReferencePolicy.ToBridgeValue(ReferencePolicy.Resolve(
+                                    RevitMappingService.Reads(doc, level, "建筑基底"), "建筑基底"))) == "1")
+                                .Select(level => level.UniqueId).ToArray();
+                            if (workbookBaseLevels.Length != 1 || !actual.SequenceEqual(workbookBaseLevels))
+                                throw new InvalidOperationException("建筑基底回读与表中确认的楼层不一致，请重新核对当前楼层设置。");
+                        }
                         if (tx.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("写入事务未完成。");
                     }
                     Evidence.Write(Path.Combine(directory, "case-management-write.json"), new { state = "VERIFIED_IN_TRANSACTION_GROUP", preview, workbook_imports=imports, after = Fingerprint(doc, preview.Changes) });
@@ -403,6 +485,14 @@ namespace Hifc.Revit.Management
                 }
                 catch { if (group.GetStatus() == TransactionStatus.Started) group.RollBack(); throw; }
             }
+        }
+        private static bool ClearValue(Document doc, Parameter parameter, string source)
+        {
+            if (BooleanParameterService.IsSource(doc, source))
+                return parameter.StorageType == StorageType.String ? parameter.Set("0") : parameter.Set(0);
+            if (parameter.IsShared && SharedParameterElement.Lookup(doc, parameter.GUID)?.ShouldHideWhenNoValue() == true)
+                return !parameter.HasValue || parameter.ClearValue();
+            return parameter.StorageType == StorageType.String ? parameter.Set("") : parameter.ClearValue();
         }
     }
 }

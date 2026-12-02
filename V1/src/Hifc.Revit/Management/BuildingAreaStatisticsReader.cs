@@ -85,12 +85,16 @@ namespace Hifc.Revit.Management
         private BuildingAreaLevelInput ReadLevel(Level level, ReferenceProperty[] properties)
         {
             var issues = new List<string>();
+            var declaredBuildingArea = ReadNumber(level, properties, issues, "楼层面积");
+            var declaredBuildingAreaNeedsReview = issues.Count > 0;
             var footprint = ReadText(level, properties, issues, "建筑基底");
             var settings = PlatformContext.Settings(document);
             var result = new BuildingAreaLevelInput {
                 UniqueId = level.UniqueId, Name = level.Name, ElevationM = (decimal)(level.ProjectElevation * .3048),
                 HeightM = ReadNumber(level, properties, issues, "建筑层高", "层高"),
-                BuildingFootprint = footprint == "1" || footprint == "true" || footprint == "True" || footprint == "是",
+                DeclaredBuildingArea = declaredBuildingArea,
+                DeclaredBuildingAreaNeedsReview = declaredBuildingAreaNeedsReview,
+                BuildingFootprint = footprint == null ? (bool?)null : footprint == "1",
                 ExplicitBuildingLevel = settings.LevelsConfirmed && (settings.BuildingLevelUniqueIds ?? new string[0]).Contains(level.UniqueId),
                 ExplicitTopBoundary = settings.TopBoundaryLevelUniqueId == level.UniqueId
             };
@@ -148,6 +152,11 @@ namespace Hifc.Revit.Management
             try
             {
                 var read = ReferencePolicy.Resolve(RevitMappingService.Reads(document, element, property.SourceParameter), property.SourceParameter);
+                if (property.Property == "建筑基底")
+                {
+                    var raw = ReferencePolicy.ToBridgeValue(read);
+                    return string.IsNullOrWhiteSpace(raw) ? null : BooleanPolicy.Normalize(raw);
+                }
                 // Read-only statistics use source conversion directly and never materialize temporary export values.
                 return RevitMappingService.ExportValue(document, element, property, read, profile);
             }

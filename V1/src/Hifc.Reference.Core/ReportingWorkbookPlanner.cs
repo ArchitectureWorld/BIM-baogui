@@ -37,10 +37,42 @@ namespace Hifc.Reference
                 else issues.Add("无法唯一确认目标楼栋；请在预览中明确选择模型楼栋。");
                 result.TargetBuildingUniqueId = target?.UniqueId;
             }
+            var review = kind == "单体建筑"
+                ? references.Where(r => ReportingWorkbookInputRules.BuildingReviewAreas.Contains(Name(r.Field))).ToArray()
+                : new ReportingWorkbookReference[0];
+            if (table.RequiresBuildingAreaReview)
+            {
+                var errors = new List<string>();
+                if (target == null) errors.Add("请先确认两项面积对应的目标楼栋。");
+                foreach (var property in ReportingWorkbookInputRules.BuildingReviewAreas)
+                {
+                    var matching = review.Where(r => Name(r.Field) == property).ToArray();
+                    if (matching.Length != 1 || !string.IsNullOrWhiteSpace(matching[0].LevelName))
+                        errors.Add(property + "为单体必填项，请填写一条整栋数值。");
+                }
+                result.AreaReviewIssues = errors.ToArray();
+            }
             var changes = new List<ReportingWorkbookChange>();
             for (int i = 0; i < references.Length; i++)
             {
                 var item = table.Items[i]; var reference = references[i];
+                if (review.Contains(reference))
+                {
+                    var reviewField = new FieldCheck { Property = Name(item.Field), RawType = "Real" };
+                    if (Normalize(item, reviewField, out var reviewValue, out var reviewIssue))
+                    {
+                        reference.Value = reviewValue;
+                        reference.Status = "单体面积人工核对";
+                    }
+                    else
+                    {
+                        var message = reviewField.Property + "为必填项，" +
+                            (string.IsNullOrWhiteSpace(item.Value) ? "请填写非负数值，可含小数。" : reviewIssue);
+                        reference.Status = message;
+                        if (table.RequiresBuildingAreaReview) result.AreaReviewIssues = result.AreaReviewIssues.Concat(new[] { message }).ToArray();
+                    }
+                    continue;
+                }
                 ModelElementCheck[] rows;
                 if (kind == "单体建筑")
                 {
@@ -88,11 +120,35 @@ namespace Hifc.Reference
                 reference.Status = valid ? change.Selected ? "拟补空值；待暂存和写入" : "可选，需人工确认：" + change.Issue : "仅资料：" + change.Issue;
                 changes.Add(change);
             }
-            result.Changes = changes.ToArray(); result.Issues = issues.ToArray(); return result;
+            if (table.HasFootprintColumn)
+            {
+                var supplied = table.Items.Where(i => i.Field == "建筑基底" && !string.IsNullOrWhiteSpace(i.Value)).ToArray();
+                if (supplied.Length > 0)
+                {
+                    var yes = supplied.Where(i => i.Value == "是" || i.Value == "1" || string.Equals(i.Value, "true", StringComparison.OrdinalIgnoreCase)).ToArray();
+                    if (yes.Length != 1)
+                        result.AreaReviewIssues = result.AreaReviewIssues.Concat(new[] { "请在建筑基底列选择一层为“是”。" }).ToArray();
+                    else
+                    {
+                        result.FootprintSelection = yes[0];
+                        result.CurrentFootprintLevelIds = elements.Where(e => e.Entity == "IfcBuildingStorey" && e.Fields.Any(f =>
+                            f.PropertySet == FloorAreaPolicy.FloorSet && f.Property == "建筑基底" &&
+                            (f.Value == "1" || f.Value == "是" || string.Equals(f.Value, "true", StringComparison.OrdinalIgnoreCase))))
+                            .Select(e => e.UniqueId).ToArray();
+                    }
+                    if (supplied.Any(i => !changes.Any(c => c.Property == "建筑基底" && c.Provenance == i.Provenance &&
+                        (c.CanSelect || string.IsNullOrEmpty(i.Issue) && c.CurrentValue == c.Value))))
+                        result.AreaReviewIssues = result.AreaReviewIssues.Concat(new[] { "建筑基底填值或目标楼层有误，请核对楼层及“是／否”选项。" }).ToArray();
+                }
+            }
+            if (table.RequiresBuildingAreaReview) result.AreaReviewReferences = review;
+            result.Changes = changes.ToArray(); result.Issues = issues.Concat(result.AreaReviewIssues).ToArray(); return result;
         }
         public static ReportingWorkbookDecision Decide(ReportingWorkbookPlan plan, bool retainReferences = true)
         {
             if (plan == null) throw new ArgumentNullException(nameof(plan));
+            if (plan.AreaReviewIssues.Length > 0)
+                throw new InvalidOperationException(string.Join("\n", plan.AreaReviewIssues));
             if (plan.Changes.Any(c => c.Selected && !c.CanSelect)) throw new InvalidOperationException("不能选择缺缓存、空值、只读或无效的来源。");
             var selected = plan.Changes.Where(c => c.Selected && c.CanSelect).ToArray();
             if (selected.GroupBy(c => c.OwnerUniqueId + "|" + c.PropertySet + "|" + c.Source + "|" + c.Binding).Any(g => g.Count() > 1))
@@ -105,9 +161,23 @@ namespace Hifc.Reference
                 var error = ModelChecks.InputError(field, change.Value, parent);
                 if (!string.IsNullOrEmpty(error)) throw new InvalidOperationException(change.ElementName + " / " + change.Property + "：" + error);
             }
-            if (selected.Length == 0 && (!retainReferences || plan.References.Length == 0)) throw new InvalidOperationException("尚未选择可暂存属性或保留资料。");
-            return new ReportingWorkbookDecision { TableId = plan.TableId, TargetBuildingUniqueId = plan.TargetBuildingUniqueId, Changes = selected,
-                References = retainReferences ? plan.References.ToArray() : new ReportingWorkbookReference[0], SourceFiles = plan.SourceFiles.ToArray() };
+            string baseLevel = null;
+            if (plan.FootprintSelection != null)
+            {
+                var assignment = plan.Changes.Single(c => c.Property == "建筑基底" && c.Provenance == plan.FootprintSelection.Provenance);
+                if (!assignment.Selected && assignment.CurrentValue != assignment.Value)
+                    throw new InvalidOperationException("请勾选“" + assignment.ElementName + "”的建筑基底变更。");
+                baseLevel = assignment.ElementUniqueId;
+                var effective = new HashSet<string>(plan.CurrentFootprintLevelIds, StringComparer.Ordinal);
+                foreach (var change in selected.Where(c => c.PropertySet == FloorAreaPolicy.FloorSet && c.Property == "建筑基底"))
+                    if (change.Value == "1") effective.Add(change.ElementUniqueId); else effective.Remove(change.ElementUniqueId);
+                if (!effective.SetEquals(new[] { baseLevel }))
+                    throw new InvalidOperationException("模型中仍有其他基底标高。请将原基底填为“否”，并在预览中勾选对应变更。");
+            }
+            var references = retainReferences ? plan.References.ToArray() : plan.AreaReviewReferences.ToArray();
+            if (selected.Length == 0 && references.Length == 0) throw new InvalidOperationException("尚未选择可暂存属性或保留资料。");
+            return new ReportingWorkbookDecision { TableId = plan.TableId, TargetBuildingUniqueId = plan.TargetBuildingUniqueId, BaseLevelUniqueId = baseLevel, Changes = selected,
+                References = references, SourceFiles = plan.SourceFiles.ToArray() };
         }
         static bool IsParent(string property) => property == "主功能类别" || property == "公建大类";
         static IEnumerable<string> Names(ModelElementCheck building) => new[] { building.Name, building.Building }
@@ -145,15 +215,12 @@ namespace Hifc.Reference
                 if (text == "否" || text == "false" || text == "0") { value = "0"; return true; }
                 issue = "布尔值仅接受是/否、true/false 或 1/0"; return false;
             }
-            if (field.RawType != "Real" && field.RawType != "Integer") { issue = "映射类型尚不支持导入"; return false; }
+            if (!ReportingWorkbookInputRules.IsNumeric(field.RawType)) { issue = "映射类型尚不支持导入"; return false; }
             var canonicalUnit = PropertyUnits.Canonical(field.Property,field.RawType);
-            var allowed = canonicalUnit=="m²" ? new[] { "", "m²", "m2", "m^2", "㎡", "平方米" } : canonicalUnit=="m" ? new[] { "", "m", "米" } : field.RawType == "Integer" ? CountUnits(field.Property) : new[] { "" };
+            var allowed = canonicalUnit=="m²" ? new[] { "", "m²", "m2", "m^2", "㎡", "平方米" } : canonicalUnit=="m" ? new[] { "", "m", "米" } : field.RawType == "Integer" ? ReportingWorkbookInputRules.CountUnits(field.Property) : new[] { "" };
             if (!allowed.Contains(unit)) { issue = "单位不匹配；不自动换算 " + item.Unit; return false; }
-            if (!decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
-            { issue = "不是明确的单一数值；不拆分组合值或推算公式"; return false; }
-            if (field.RawType == "Integer" && (number != decimal.Truncate(number) || number < int.MinValue || number > int.MaxValue))
-            { issue = "该属性要求整数"; return false; }
-            value = number.ToString("G29", CultureInfo.InvariantCulture); return true;
+            issue = ReportingWorkbookInputRules.NormalizeNumber(field.Property, field.RawType, ref value);
+            return issue == null;
         }
         static bool EqualValue(FieldCheck field, string value)
         {
@@ -161,17 +228,6 @@ namespace Hifc.Reference
             if (field.RawType == "Real" || field.RawType == "Integer")
                 return decimal.TryParse(field.MetricValue?.ToString("R",CultureInfo.InvariantCulture)??field.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var old) && decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var next) && Math.Abs(old-next)<.000001m;
             return field.Value == value;
-        }
-        static string[] CountUnits(string property)
-        {
-            property=property??"";
-            if(property.Contains("人数"))return new[]{"","人"};
-            if(property.Contains("层数"))return new[]{"","层"};
-            if(property.Contains("户数"))return new[]{"","户"};
-            if(property.Contains("车位"))return new[]{"","个","位"};
-            if(property.Contains("栋数")||property.Contains("幢数"))return new[]{"","栋","幢"};
-            if(property.EndsWith("个数",StringComparison.Ordinal)||property.EndsWith("数量",StringComparison.Ordinal))return new[]{"","个"};
-            return new[]{""};
         }
         static bool IsDateFormat(string format)
         {

@@ -46,12 +46,13 @@ namespace Hifc.Revit.Management
         {
             var serializer = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
             var value = serializer.Deserialize<PlanningSettings>(serializer.Serialize(settings ?? new PlanningSettings()));
+            value.RuleProfileId = PlatformRules.ProfileId;
             Get(doc).Settings = value;
         }
         internal static void SetStage(Document doc, string stage) => Get(doc).Stage = stage;
-        internal static string ProfileForStage(string stage, string configuredProfileId)
-            => stage == "报规" ? configuredProfileId ?? "" : "";
-        internal static string ProfileId(Document doc) => ProfileForStage(Stage(doc), Settings(doc).RuleProfileId);
+        internal static string ProfileForStage(string stage)
+            => stage == "报规" ? PlatformRules.ProfileId : "";
+        internal static string ProfileId(Document doc) => ProfileForStage(Stage(doc));
         internal static string CanonicalSlot(string slot, string profileId)
             => ReferenceCatalog.LegacySlot(PlatformRules.IsActive(profileId)
                 ? PlatformRules.CanonicalPropertySet(slot ?? "") : (slot ?? "").Trim());

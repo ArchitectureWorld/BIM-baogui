@@ -86,7 +86,6 @@ namespace Hifc.Revit.Management
             var inputs=data.ReviewInputs;var blockers=inputs.Where(i=>i.BlocksExport).ToArray();
             var blocked=blockers.Length>0;
             status.Text="需核对输入 "+inputs.Length+" 项，其中阻止导出 "+blockers.Length+" 项；面积值 "+data.Areas.Length+" 项。"+
-                (PlatformRules.IsActive(data.ProfileId)?"":" 当前为旧案例参考，平台默认值未评估。")+
                 (!blocked?"":"\n全部阻断原因已列在“阻止导出”页，请定位并返回修改后再导出。");
             footer.Children.Add(status);
             var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};footer.Children.Add(buttons);

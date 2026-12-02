@@ -129,7 +129,7 @@ namespace Hifc.Reference
         public static string InputError(FieldCheck field, string value, string parentFunction = null, string ruleProfileId = null)
         {
             if (!string.IsNullOrEmpty(field.RequiredValue) && value != field.RequiredValue)
-                return "净用地控制红线的“" + field.Property + "”必须填写“" + field.RequiredValue + "”；请按规则写入。";
+                return "用地控制红线的“" + field.Property + "”必须填写“" + field.RequiredValue + "”；请按规则写入。";
             if (string.IsNullOrWhiteSpace(value)) return null;
             var profileId = ruleProfileId ?? field.RuleProfileId;
             if (!PlatformRules.IsActive(profileId))

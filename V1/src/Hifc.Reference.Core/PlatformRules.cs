@@ -41,7 +41,7 @@ namespace Hifc.Reference
     public static class PlatformRules
     {
         public const string ProfileId = "hubei-420626-planning-20261020";
-        public const string Title = "保康县 420626 · 报规 · SUBTYPE=0 · 2026-11-05 平台与交付必填检查";
+        public const string Title = "湖北省报规规则";
         public const string SnapshotSha256 = "f1868fa3a8f42890bba28192bd418b6a97da1cd194d6bddcba70863be39c5b64";
         private static readonly Lazy<Catalog> Snapshot = new Lazy<Catalog>(Load);
 
@@ -136,7 +136,8 @@ namespace Hifc.Reference
             // User-corrected exact net-land redline label (2026-10-22).
             // Supersedes the earlier 净用地规划控制红线 spelling; keep the frozen snapshot intact.
             if (CanonicalPropertySet(pset) == "Pset_规划控制线信息属性集" && field.Name == "红线类型")
-                return field.Items.Concat(new[] { "净用地控制红线" }).Distinct(StringComparer.Ordinal).ToArray();
+                return new[] { ControlLinePolicy.TotalLandType }.Concat(field.Items)
+                    .Concat(new[] { ControlLinePolicy.NetLandLabel }).Distinct(StringComparer.Ordinal).ToArray();
             if (field.InternalName == "公建大类") return Snapshot.Value.Functions.Keys.ToArray();
             if (field.InternalName == "公建小类")
             {
@@ -151,7 +152,7 @@ namespace Hifc.Reference
         {
             using (var stream = typeof(PlatformRules).Assembly.GetManifestResourceStream("Hifc.Reference.Platform420626.20261020.json"))
             {
-                if (stream == null) throw new InvalidOperationException("保康县 2026-10-20 平台规则快照资源缺失。");
+                if (stream == null) throw new InvalidOperationException("湖北省报规规则的内置数据缺失。");
                 byte[] bytes;
                 using (var buffer = new MemoryStream()) { stream.CopyTo(buffer); bytes = buffer.ToArray(); }
                 using (var hash = SHA256.Create())

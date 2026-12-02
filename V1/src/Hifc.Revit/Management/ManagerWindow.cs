@@ -487,7 +487,7 @@ namespace Hifc.Revit.Management
         private ModelElementCheck[] Selected() => ElementGrid.SelectedItems.Cast<ModelElementCheck>().ToArray();
         private ModelElementCheck Effective(ModelElementCheck row) => proposedRows.TryGetValue(row.Id, out var proposed) ? proposed : row;
         private int[] SelectedIds() { var rows = Selected(); if (rows.Length == 0) throw new InvalidOperationException("请在管理清单中选取需要人工处理的对象。"); return rows.Select(e => e.Id).ToArray(); }
-        private string DiagnosticBasis(string recognition = null) => RuleInputOptions.Scope(snapshot?.Planning?.RuleProfileId) + "\n" + Summary.Basis + "\n" +
+        private string DiagnosticBasis(string recognition = null) => RuleInputOptions.Scope(snapshot?.Stage) + "\n" + Summary.Basis + "\n" +
             string.Join("；",snapshot.DetectionEvidence) + (string.IsNullOrEmpty(recognition)?"":"\n"+recognition) +
             "\n计算输入核对：\n" + string.Join("\n",snapshot.CalculationIssues??new string[0]);
         private void RefreshFields()
@@ -521,7 +521,7 @@ namespace Hifc.Revit.Management
                 state.Drafts = state.Drafts.Where(r => r.Kind != "赋值" || !r.Baselines.Any(b => proposedRows.ContainsKey(b.ElementId)) || r.Baselines.All(b => Effective(snapshot.Elements.Single(e => e.Id == b.ElementId)).Fields.Any(f => f.Source == r.Source && f.PropertySet == r.PropertySet && f.Binding == r.Binding))).ToArray();
                 RefreshFields(); PersistState();
             }
-            preview = value; PreviewGrid.ItemsSource = value.Changes; conflicts.ItemsSource = (snapshot.CalculationIssues??new string[0]).Concat(value.Conflicts).Distinct().ToArray(); rightTabs.SelectedIndex = value.Changes.Length > 0 ? 1 : value.Conflicts.Length > 0 ? 2 : 0; UpdateWriteButton();
+            preview = value; PreviewGrid.ItemsSource = value.Changes; conflicts.ItemsSource = (snapshot.CalculationIssues??new string[0]).Concat(value.Conflicts).Concat(value.Notices).Distinct().ToArray(); rightTabs.SelectedIndex = value.Changes.Length > 0 ? 1 : value.Conflicts.Length + value.Notices.Length > 0 ? 2 : 0; UpdateWriteButton();
             SetStatus("全面检查完成；可补齐 " + value.Changes.Length + " 项，手工待写入 " + DraftRequests.Length + " 项。修改完成后点顶部“4 写入 Revit”。");
             var clashes = DraftRequests.Count(r => !Matches(r));
             if (clashes > 0) SetStatus("有 " + clashes + " 项暂存修改与模型现值冲突；请重新确认红色属性。失效对象的暂存可在底部开发信息中清除。", true);
@@ -577,6 +577,9 @@ namespace Hifc.Revit.Management
         {
             EnsureEditableScope();
             if(decision==null||string.IsNullOrEmpty(decision.TableId))throw new InvalidOperationException("报规表确认结果无效，请重新导入。");
+            if (!string.IsNullOrEmpty(decision.BaseLevelUniqueId) && PendingWorkbooks.Any(d =>
+                !string.IsNullOrEmpty(d.BaseLevelUniqueId) && d.BaseLevelUniqueId != decision.BaseLevelUniqueId))
+                throw new InvalidOperationException("已有暂存表选择了其他基底楼层，请先处理该表。");
             var importKey=decision.TableId+"|"+decision.TargetBuildingUniqueId;
             var retained=DraftRequests.Select(r=>r.WorkbookImportKeys==null?r:new EditRequest {Kind=r.Kind,Ids=r.Ids,Slot=r.Slot,Source=r.Source,Value=r.Value,ValueUnit=r.ValueUnit,
                 PropertySet=r.PropertySet,Binding=r.Binding,Baselines=r.Baselines,WorkbookImportKeys=r.WorkbookImportKeys.Where(k=>k!=importKey).ToArray()})
@@ -695,7 +698,15 @@ namespace Hifc.Revit.Management
             if (state == null) return;
             state.Drafts = new EditRequest[0];state.PendingWorkbooks=new ReportingWorkbookDecision[0]; proposedRows.Clear(); PersistState(); RefreshFields(); UpdateWriteButton(); SetStatus("未写入的暂存修改及报规资料已清除，Revit 中的值保持原状。");
         }
-        internal void WorkbookCommitted(){if(state==null)return;state.PendingWorkbooks=new ReportingWorkbookDecision[0];PersistState();UpdateWriteButton();}
+        internal void WorkbookCommitted()
+        {
+            if (state == null) return;
+            var baseLevel = PendingWorkbooks.Select(d => d.BaseLevelUniqueId).FirstOrDefault(id => !string.IsNullOrEmpty(id));
+            if (baseLevel != null) state.Underground.BaseLevelUniqueId = baseLevel;
+            state.PendingWorkbooks = new ReportingWorkbookDecision[0];
+            PersistState();
+            UpdateWriteButton();
+        }
         internal void RecordCommitted(EditPreview applied, EditRequest[] requests)
         {
             if (state == null) InitializeState(snapshot.DocumentKey);

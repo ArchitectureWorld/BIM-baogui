@@ -22,6 +22,8 @@ internal static class PlatformRuleTests
             Assert(PlatformRules.ValueError("绿地", "绿地类型", value) != null, "control-line compatibility leaked into another enum");
             Assert(!PlatformRules.Fields("规划控制线").Single(f => f.Name == "红线类型").Items.Contains(value), "frozen platform snapshot was overwritten");
             Assert(PlatformRules.Choices("规划控制线", "红线类型").Contains("红线"), "existing redline option was removed");
+            Assert(PlatformRules.Choices("规划控制线", "红线类型").Contains("总用地控制红线") &&
+                PlatformRules.ValueError("规划控制线", "红线类型", "总用地控制红线") == null, "Confirmed total-land control type is missing");
         });
         check("platform_profile_requires_the_explicit_scoped_selection", () => {
             Assert(PlatformRules.IsActive("hubei-420626-planning-20261020"), "confirmed profile is inactive");

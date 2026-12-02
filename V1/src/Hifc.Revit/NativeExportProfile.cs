@@ -7,6 +7,10 @@ namespace Hifc.Revit
 {
     internal static class NativeExportProfile
     {
+        // Revit 2020 exporter option for Internal Origin. Shared coordinates
+        // are still written as georeferencing metadata.
+        private const string InternalOriginSitePlacement = "3";
+
         // A null local scope means Revit's whole-document collector, including
         // spatial objects. An explicit empty list must never expand that scope.
         internal static Dictionary<string, string> BuildOptions(string configPath, int[] localIds = null)
@@ -20,7 +24,7 @@ namespace Hifc.Revit
                 ["ExportInternalRevitPropertySets"] = "false",
                 ["ExportIFCCommonPropertySets"] = "true",
                 ["TessellationLevelOfDetail"] = "1",
-                ["SitePlacement"] = "2"
+                ["SitePlacement"] = InternalOriginSitePlacement
             };
             if (localIds != null)
             {

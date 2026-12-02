@@ -443,14 +443,8 @@ public sealed class PlatformAcceptanceHost : IExternalApplication, IExternalEven
             VerifyWindowSourceConflict(doc, planning, ids);
             VerifyExport(doc, "platform", ids);
             Static("Hifc.Revit.Management.PlatformContext", "Set", doc, CoreJson("PlanningSettings", new { RuleProfileId = "" }));
-            try
-            {
-                bool blocked = false;
-                try { Static("Hifc.Revit.NativeExportService", "ExportProject", doc, Path.Combine(run, "legacy-partial-must-not-export.ifc")); }
-                catch (Exception ex) { blocked = Unwrap(ex).Message.Contains("同类型"); }
-                Check("legacy_type_window_still_requires_whole_group", blocked && !File.Exists(Path.Combine(run, "legacy-partial-must-not-export.ifc")));
-            }
-            finally { Static("Hifc.Revit.Management.PlatformContext", "Set", doc, planning); }
+            Check("legacy_empty_profile_uses_province_rules", (string)Static("Hifc.Revit.Management.PlatformContext", "ProfileId", doc) == Profile);
+            Static("Hifc.Revit.Management.PlatformContext", "Set", doc, planning);
             doc.Save(); doc.Close(false); doc = null;
             // This isolated Revit process has only the controlled fixture. Drop
             // its document cache so reopening must load the persisted profile.

@@ -62,8 +62,8 @@ namespace Hifc.Revit
         }
         static Management.ModelSnapshot ReadSubmissionInputs(Document doc)
         {
-            var stage=Management.PlatformContext.Stage(doc);var profile=Management.PlatformContext.ProfileId(doc);
-            if(stage!="报规"||!PlatformRules.IsActive(profile))throw new InvalidOperationException("请先在模型管理中确认报规阶段及适用的平台规则，再进行必填必检和导出。");
+            var stage=Management.PlatformContext.Stage(doc);
+            if(stage!="报规")throw new InvalidOperationException("请先在模型管理中确认报规阶段，再进行必填检查和导出。");
             var job=new Management.CaseScanJob(doc,stage,Management.PlatformContext.Kind(doc));
             while(!job.Complete){var before=job.Position;job.ReadNext(doc,1000);if(job.Position<=before&&!job.Complete)throw new InvalidOperationException("完整属性检查未完成，不能导出。");}
             var snapshot=job.Snapshot(doc);
@@ -123,6 +123,7 @@ namespace Hifc.Revit
             File.WriteAllText(configPath, RevitMappingService.Catalog.BuildSelectedExportConfiguration(selectedProperties.Where(p=>p.Binding!="类型"
                 && !NativeTypePropertyScope.FiltersInstanceProperty(p, profileId)).Select(p=>PlatformNativeEncoding.ConfigurationProperty(p,profileId))), new UTF8Encoding(false));
             var before = SnapshotHash(doc, mappedElements);
+            var mappedIds = mappedElements.Select(element => element.Id).ToArray();
             // IfcSpace has no Tag attribute. Keep Revit's native export identity so
             // the read-only IFC audit can resolve an Area without guessing by name.
             var spatialElements = project == null ? elements : elements.OfType<Area>().Where(ProjectExportScope.ValidArea).Cast<Element>()
@@ -138,6 +139,8 @@ namespace Hifc.Revit
             var server = service?.GetActiveServerId();
             object materialization = null;
             object carrierOverrides = null;
+            var excludedGroundDatums = new int[0];
+            var expectedStoreys = new NativeStoreyExport.Expected[0];
             string[] suppressedFallbackBindings=null;
             bool exported = false;
             NativeTypePropertyScope typeScope=null;
@@ -147,10 +150,16 @@ namespace Hifc.Revit
                 if (transaction.Start() != TransactionStatus.Started) throw new InvalidOperationException("导出事务未启动。");
                 try
                 {
-                    carrierOverrides = OverrideControlSlabs(doc, mappedElements, artifacts.DirectoryPath);
-                    if (mappedElements.Length > 0) RevitMappingService.EnsureBridges(doc, mappedElements, artifacts.DirectoryPath);
-                    materialization = RevitMappingService.MaterializeWithFloorAreas(doc, mappedElements,floorAreas);
-                    suppressedFallbackBindings=SuppressNumericFallback(doc,elements,selectedProperties);
+                    if (project != null && PlatformRules.IsActive(profileId) && Management.PlatformContext.Kind(doc) == "单体建筑")
+                        excludedGroundDatums = NativeStoreyExport.ExcludeUnusedGroundDatums(doc, elements);
+                    var nativeElements = elements.Where(element => element.IsValidObject).ToArray();
+                    var nativeMapped = mappedIds.Select(doc.GetElement).Where(element => element != null).ToArray();
+                    carrierOverrides = OverrideControlSlabs(doc, nativeMapped, artifacts.DirectoryPath);
+                    if (nativeMapped.Length > 0) RevitMappingService.EnsureBridges(doc, nativeMapped, artifacts.DirectoryPath);
+                    materialization = RevitMappingService.MaterializeWithFloorAreas(doc, nativeMapped, floorAreas);
+                    if (project != null && PlatformRules.IsActive(profileId))
+                        expectedStoreys = NativeStoreyExport.Capture(doc, nativeMapped);
+                    suppressedFallbackBindings=SuppressNumericFallback(doc,nativeElements,selectedProperties);
                     var viewId = ElementId.InvalidElementId;
                     if (project == null)
                     {
@@ -175,7 +184,7 @@ namespace Hifc.Revit
                         foreach (var option in NativeExportProfile.BuildOptions(configPath,
                             project == null ? elements.Select(e => e.Id.IntegerValue).ToArray() : null))
                             options.AddOption(option.Key, option.Value);
-                        using(typeScope=new NativeTypePropertyScope(doc,mappedElements,service,elements))
+                        using(typeScope=new NativeTypePropertyScope(doc,nativeMapped,service,nativeElements))
                             exported = doc.Export(artifacts.DirectoryPath, Path.GetFileNameWithoutExtension(path), options);
                         if(!typeScope.Applied || !typeScope.Restored)throw new InvalidOperationException("原生类型属性隔离回调未执行或未恢复。");
                         if(!typeScope.FloorGeometryPassed)throw new InvalidOperationException("楼板原生导出存在失败，不能将缺少业务载体的 IFC 标为成功。");
@@ -183,13 +192,14 @@ namespace Hifc.Revit
                 }
                 finally { rollback = transaction.GetStatus() == TransactionStatus.Started ? transaction.RollBack() : transaction.GetStatus(); }
             }
-            var after = SnapshotHash(doc, mappedElements);
+            var after = SnapshotHash(doc, mappedIds.Select(doc.GetElement).Where(element => element != null).ToArray());
             if (rollback != TransactionStatus.RolledBack || before != after)
                 throw new InvalidOperationException("导出后模型回滚或取值一致性核验失败，不能标为成功。");
             if(typeScope.ScheduleIds.Any(id=>doc.GetElement(id)!=null))throw new InvalidOperationException("临时类型路由视图未回滚。");
             if (service?.GetActiveServerId() != server) throw new InvalidOperationException("导出服务身份发生变化。");
             if (!exported || !File.Exists(artifacts.StagedIfcPath) || new FileInfo(artifacts.StagedIfcPath).Length == 0)
                 throw new InvalidOperationException("Revit 未产生有效 IFC 文件。");
+            var storeyReadback = expectedStoreys.Length == 0 ? null : NativeStoreyExport.Verify(artifacts.StagedIfcPath, expectedStoreys);
             var ifcHash=Evidence.FileHash(artifacts.StagedIfcPath);
             var receipt = new
             {
@@ -218,6 +228,7 @@ namespace Hifc.Revit
                 floor_area_synchronization=floorAreas,
                 native_type_routing=typeScope.Evidence,type_routing_callback_restored=typeScope.Restored,
                 native_floor_geometry=typeScope.FloorGeometryEvidence,
+                excluded_ground_datums = excludedGroundDatums, storey_readback = storeyReadback,
                 type_export_server_id=typeScope.ExportServerId?.ToString(),original_export_server_restored=service?.GetActiveServerId()==server,
                 temporary_type_schedules_rolled_back=true,
                 materialization, reference_software_ab_verified = false
